@@ -1,0 +1,70 @@
+# Marhaba Mandi
+
+The restaurant's own system: orders, bills, kitchen tickets, cash drawer, customers, offers and reports. It runs on Cloudflare and opens in any browser on a computer, tablet or phone.
+
+The menu that comes with it is a sample. Its prices are examples, and its photos are free ones from Unsplash (`web/public/food/CREDITS.md`). Change both under Menu.
+
+## Who sees what
+
+| Login | Sees |
+| --- | --- |
+| Owner, manager | Everything: reports, menu, offers, staff, settings, and all orders live |
+| Cashier | New order, tables, bills, cash drawer, bookings, customers |
+| Waiter | Tables, new order, bookings. Tickets and bills print at the counter |
+| Kitchen | The kitchen screen |
+
+The owner can switch single permissions on or off for each person in Settings, Staff and devices.
+
+## Put it online the first time
+
+You need Node 22.12 or newer and the restaurant's Cloudflare account. The free plan is enough to start.
+
+```
+npm install
+npx wrangler login
+npx wrangler d1 create marhaba-mandi-db
+```
+
+Put the `database_id` it prints into `wrangler.jsonc`. Then:
+
+```
+npm run deploy
+npx wrangler secret put SETUP_CODE
+npx wrangler secret put VAULT_KEY
+```
+
+`SETUP_CODE` is asked once, when the owner makes their login. `VAULT_KEY` is any long random text. It locks the WhatsApp and Google keys, so keep a copy somewhere safe and do not change it.
+
+Later changes go online with `npm run deploy`.
+
+## Printers
+
+Settings, Printing. Each device has its own printers, and sends 80, 76, 58 or 44 mm.
+
+- **Windows:** download the printer helper there, open it once, then choose any installed USB printer, or type the address of a Wi-Fi printer.
+- **Android:** install RawBT and connect the printer in it.
+- **Mac, Chromebook, some Android:** USB straight from Chrome.
+- **Anything else:** the normal print window. This one cannot open the cash drawer.
+
+The cash drawer's cable goes into the printer, and the printer opens it.
+
+## Bill numbers
+
+`MM-261228-014` is the 14th order of 28 December 2026. Counting starts again every day at 4 in the morning. A bill made without internet has the device's letters, such as `MM-261228-AB-1`.
+
+## Without internet
+
+A device that was signed in keeps selling, printing and opening the drawer for paid orders, and sends the bills when it is back. Orders to other screens, and orders already open, wait for the connection.
+
+## Backup
+
+Settings, Backup connects Google Drive. Every night at 4:30 it writes one file for the month's bills and one for the menu, customers and settings. `scripts/restore.mjs` explains how to put them back.
+
+## Working on it
+
+```
+npm run dev          # http://localhost:8787, with SETUP_CODE and VAULT_KEY in .dev.vars
+npm test             # the arithmetic
+npm run test:api     # the server, with pretend WhatsApp and Google
+npm run test:ui      # the screens in Chrome, with a pretend printer
+```

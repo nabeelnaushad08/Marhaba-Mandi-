@@ -53,7 +53,7 @@ function send(c: Ctx, s: Settings, m: Awaited<ReturnType<typeof menu>>, oid: str
     if (item.left !== null) out.list.push(stmt(c.env, `UPDATE items SET left = ${offline ? 'max(0, left - ?)' : 'left - ?'} WHERE id = ? AND left IS NOT NULL`, p.qty, p.item_id));
   }
   for (const [station, tid] of tickets) {
-    out.list.push(stmt(c.env, 'INSERT INTO tickets (id, order_id, seq, station, at, by_name) VALUES (?,?,?,?,?,?)', tid, oid, seq, station, at, c.user.name));
+    out.list.push(stmt(c.env, 'INSERT INTO tickets (id, order_id, seq, station, state, at, by_name) VALUES (?,?,?,?,?,?,?)', tid, oid, seq, station, s.kitchen.use_screen ? 'new' : 'served', at, c.user.name));
     // One printed at the counter without internet is already on paper.
     if (s.kitchen.print_tickets && !offline) { const jid = crypto.randomUUID(); out.list.push(job(c.env, jid, 'ticket', station, oid, tid, {}, here.includes(station))); if (here.includes(station)) out.jobs.push(jid); }
   }

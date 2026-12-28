@@ -104,6 +104,7 @@ export async function work(env: AppEnv) {
     catch (e) { out.push(stmt(env, `UPDATE message_sends SET state = 'failed', error = ? WHERE id = ?`, (e as Error).message, s.id)); if (e instanceof WaError && [190, 131042].includes(e.code)) { await env.DB.batch(out); return void (await put('refused', e.message)); } }
   }
   await env.DB.batch(out);
+  if (list.length < 40) await put('done');
 }
 async function template(env: AppEnv, box: Box, to: string, name: string, values: [string, string][], button = ''): Promise<string> {
   const components = [...(values.length ? [{ type: 'body', parameters: values.map(([k, v]) => ({ type: 'text', parameter_name: k, text: v })) }] : []), ...(button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: button }] }] : [])];

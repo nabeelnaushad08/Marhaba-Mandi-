@@ -28,6 +28,7 @@ const PAGES: { path: string; name: string; icon: typeof Cog; need: Perm | null; 
   { path: '/customers', name: 'Customers', icon: UsersRound, need: 'customers', page: () => <Customers /> }, { path: '/reports', name: 'Reports', icon: BarChart3, need: 'reports', page: () => <Reports /> }, { path: '/expenses', name: 'Expenses', icon: Wallet, need: 'expenses', page: () => <ExpensesPage /> },
   { path: '/menu', name: 'Menu', icon: BookOpenText, need: 'menu', page: () => <Menu /> }, { path: '/settings', name: 'Settings', icon: Cog, need: null, page: () => <Settings /> },
 ];
+const stations = () => now().start?.settings.kitchen.stations ?? [];
 const HOME = { owner: '/reports', manager: '/sell', cashier: '/sell', waiter: '/tables', kitchen: '/kitchen' };
 
 function App() {
@@ -40,11 +41,11 @@ function App() {
       const u = me.current; if (!u) return;
       const before = new Map(old?.tickets.map((t) => [t.id, t.state]));
       if (can('kitchen') && location.pathname === '/kitchen' && o.tickets.some((t) => t.state === 'new' && !before.has(t.id))) sound('new');
-      if (can('order') && o.tickets.some((t) => t.state === 'ready' && before.has(t.id) && before.get(t.id) !== 'ready') && (u.role !== 'waiter' || o.opened_by_id === u.id)) { sound('ready'); toast(`Order ${o.no} is ready for ${place(o)}`); }
+      if (can('order') && o.tickets.some((t) => t.state === 'ready' && before.has(t.id) && before.get(t.id) !== 'ready') && (u.role !== 'waiter' || o.opened_by_id === u.id)) { const done = o.tickets.filter((t) => t.state === 'ready' && before.get(t.id) !== 'ready').map((t) => stations().find((k) => k.id === t.station)?.name ?? 'Kitchen'); sound('ready'); toast(`${done.join(' and ')}: order ${o.no} is ready for ${place(o)}`); }
     };
   }, []);
   if (door || !s) return door ? <><Door /><Toasts /></> : <Toasts />;
-  const mine = PAGES.filter((p) => (!p.need || can(p.need)) && !(p.path === '/expenses' && can('reports'))), at = mine.find((p) => path === p.path || path.startsWith(p.path + '/')) ?? mine.find((p) => p.path === HOME[s.user.role]) ?? mine[0];
+  const mine = PAGES.filter((p) => (!p.need || can(p.need)) && !(p.path === '/expenses' && can('reports')) && !(p.path === '/kitchen' && !s.settings.kitchen.use_screen)), at = mine.find((p) => path === p.path || path.startsWith(p.path + '/')) ?? mine.find((p) => p.path === HOME[s.user.role]) ?? mine[0];
   const ready = s.orders.filter((o) => o.tickets.some((t) => t.state === 'ready')).length, cook = s.orders.filter((o) => o.tickets.some((t) => t.state === 'new')).length, badge = (p: string) => (p === '/tables' ? ready : p === '/kitchen' ? cook : 0);
   const out = () => signOut().catch(oops), first = mine.slice(0, mine.length > 5 ? 4 : 5), rest = mine.slice(first.length), shop = s.settings.shop;
   const stuck = s.waiting > 0 && can('pay') && s.settings.kitchen.print_tickets && s.settings.kitchen.stations.some((k) => !stationsHere().includes(k.id));

@@ -53,7 +53,7 @@ Write-Host "Marhaba printer helper is running. Leave this window open or minimis
 while ($true) {
   $client = $listener.AcceptTcpClient()
   try {
-    $client.ReceiveTimeout = 5000; $stream = $client.GetStream()
+    $client.ReceiveTimeout = 1500; $stream = $client.GetStream()
     $head = New-Object System.Collections.Generic.List[byte]
     while ($head.Count -lt 16384) { $b = $stream.ReadByte(); if ($b -lt 0) { break }; $head.Add([byte]$b); $n = $head.Count; if ($n -ge 4 -and $head[$n-1] -eq 10 -and $head[$n-2] -eq 13 -and $head[$n-3] -eq 10) { break } }
     $lines = [Text.Encoding]::ASCII.GetString($head.ToArray()) -split "`r`n"; $first = $lines[0] -split ' '
