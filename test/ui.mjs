@@ -102,6 +102,14 @@ await step('the logo goes everywhere', async () => {
   await boss.goto(url + '/settings/shop'); await boss.locator('input[type=file]').setInputFiles({ name: 'logo.png', mimeType: 'image/png', buffer: await sharp(logo).png().toBuffer() }); await boss.getByText('Change picture').waitFor(); await boss.tap1('Save', true); await boss.getByText('Saved', { exact: true }).waitFor(); await boss.shot('34-logo');
   await boss.goto(url + '/bills'); await boss.locator('.list button').first().click(); const had = prints.length; await boss.tap1('Print again'); await boss.waitForTimeout(1200); assert.equal(prints.length, had + 1); await picture(read(prints.at(-1).bytes).pages[0], 576, `${out}/print-logo.png`);
 });
+await step('the logo that comes with the system', async () => {
+  await boss.goto(url + '/settings/shop'); await boss.tap1('Use the Marhaba Mandi logo'); await boss.tap1('Save', true); await boss.getByText('Saved', { exact: true }).waitFor(); await boss.shot('35-own-logo');
+  await boss.goto(url + '/bills'); await boss.locator('.list button').first().click(); const had = prints.length; await boss.tap1('Print again'); await boss.waitForTimeout(1200); assert.equal(prints.length, had + 1); await picture(read(prints.at(-1).bytes).pages[0], 576, `${out}/print-own-logo.png`);
+  const page = await person('opening', 390, 780); await page.route('**/api/**', () => {}); await page.goto(url); await page.shot('36-opening');
+  const link = await boss.evaluate(async () => { const b = await (await fetch('/api/bills')).json(), o = await (await fetch('/api/orders/' + b[0].id)).json(); return (o.order ?? o).token; });
+  if (link) { await page.unroute('**/api/**'); await page.goto(`${url}/r/${link}`); await page.locator('canvas').waitFor(); await page.shot('37-customer-bill'); }
+  for (const f of ['favicon.ico', 'icon-96.png', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'icon-mask.png', 'share.png', 'logo.webp', 'symbol.webp', 'logo-print.png']) assert.match((await fetch(`${url}/${f}`)).headers.get('content-type'), /^image/, f);
+});
 await step('messages', async () => { await boss.goto(url + '/customers'); await boss.waitForTimeout(500); await boss.locator('.list button').first().click(); await boss.shot('33-customer'); });
 const till = await person('cashier', 1280, 800);
 await step('a cashier with a PIN: offer, discount with the manager, 58 mm paper', async () => {

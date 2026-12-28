@@ -1,3 +1,4 @@
+import { LOGO } from '../shared/settings';
 import '@fontsource-variable/readex-pro';
 import './style.css';
 import { StrictMode, useEffect, useRef, useState } from 'react';
@@ -44,13 +45,13 @@ function App() {
       if (can('order') && o.tickets.some((t) => t.state === 'ready' && before.has(t.id) && before.get(t.id) !== 'ready') && (u.role !== 'waiter' || o.opened_by_id === u.id)) { const done = o.tickets.filter((t) => t.state === 'ready' && before.get(t.id) !== 'ready').map((t) => stations().find((k) => k.id === t.station)?.name ?? 'Kitchen'); sound('ready'); toast(`${done.join(' and ')}: order ${o.no} is ready for ${place(o)}`); }
     };
   }, []);
-  if (door || !s) return door ? <><Door /><Toasts /></> : <Toasts />;
+  if (door || !s) return door ? <><Door /><Toasts /></> : <><div className="splash"><img src={LOGO.full} alt="Marhaba Mandi" width={702} height={900} /></div><Toasts /></>;
   const mine = PAGES.filter((p) => (!p.need || can(p.need)) && !(p.path === '/expenses' && can('reports')) && !(p.path === '/kitchen' && !s.settings.kitchen.use_screen)), at = mine.find((p) => path === p.path || path.startsWith(p.path + '/')) ?? mine.find((p) => p.path === HOME[s.user.role]) ?? mine[0];
   const ready = s.orders.filter((o) => o.tickets.some((t) => t.state === 'ready')).length, cook = s.orders.filter((o) => o.tickets.some((t) => t.state === 'new')).length, badge = (p: string) => (p === '/tables' ? ready : p === '/kitchen' ? cook : 0);
   const out = () => signOut().catch(oops), first = mine.slice(0, mine.length > 5 ? 4 : 5), rest = mine.slice(first.length), shop = s.settings.shop;
   const stuck = s.waiting > 0 && can('pay') && s.settings.kitchen.print_tickets && s.settings.kitchen.stations.some((k) => !stationsHere().includes(k.id));
   return <div className="app">
-    <aside className="rail"><div className="mark">{shop.logo ? <img src={shop.logo} alt={shop.name} /> : <span lang="ar">{shop.name2.split(' ')[0] || shop.name[0]}</span>}</div>
+    <aside className="rail"><div className="mark"><img src={shop.logo || LOGO.symbol} alt={shop.name} /></div>
       <nav aria-label="Main">{mine.map((p) => <button key={p.path} className={p === at ? 'on' : ''} aria-current={p === at ? 'page' : undefined} onClick={() => go(p.path)}><p.icon size={23} />{p.name}{!!badge(p.path) && <span className="count">{badge(p.path)}</span>}</button>)}</nav>
       <button className="me" onClick={out} title="Sign out"><LogOut size={20} /><span className="cut" style={{ maxWidth: 72 }}>{s.user.name}</span></button></aside>
     <div className="main">

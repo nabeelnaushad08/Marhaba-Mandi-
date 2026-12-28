@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Banknote, CloudUpload, History, MessageCircle, Plus, Printer as PrinterIcon, Receipt as ReceiptIcon, Store, Armchair, Users, X, Trash2, ChefHat } from 'lucide-react';
 import { type Charge, type OrderType, TYPES, billNumber, dayOf, pct, rs } from '../../shared/calc';
-import { COLOURS, type Settings as All } from '../../shared/settings';
+import { COLOURS, LOGO, type Settings as All } from '../../shared/settings';
 import { PERMS, type Perm, ROLES, type Role } from '../../shared/access';
 import type { Order, Staff, Table } from '../../shared/types';
 import { del, get, passwordKey, pinKey, post, put, uid } from '../api';
@@ -65,8 +65,8 @@ function EditPrinter({ p, old, close }: { p: Printer; old: boolean; close: () =>
 
 function Shop() {
   const s = useStart(), [f, set] = useState(s.settings.shop), t = (k: keyof typeof f) => (v: string) => set({ ...f, [k]: v });
-  return <section className="card col gap20"><h2>Restaurant and logo</h2><div className="col gap6"><h3>Logo</h3><Upload max={520} name={f.name} value={f.logo} set={(logo) => set((x) => ({ ...x, logo }))} /><span className="soft small">Shown on the sign-in page and at the side, and printed on every bill. A dark logo on a white or see-through background prints best.</span></div>
-    <div className="two"><Text label="Name" value={f.name} set={t('name')} /><Text label="Name in Arabic" help="Printed when there is no logo" value={f.name2} set={t('name2')} dir="auto" /></div><Text label="Short line under the name" value={f.line} set={t('line')} /><Text label="Address" value={f.address} set={t('address')} /><div className="two"><Text label="Phone numbers" value={f.phone} set={t('phone')} placeholder="081 235 0000" /><Text label="Website or Facebook page" value={f.web} set={t('web')} /></div><Text label="Tax number, if you have one" value={f.tax_no} set={t('tax_no')} />
+  return <section className="card col gap20"><h2>Restaurant and logo</h2><div className="col gap6"><h3>Logo</h3><Upload max={520} own={LOGO.full} name={f.name} value={f.logo} set={(logo) => set((x) => ({ ...x, logo }))} /><span className="soft small">Shown on the sign-in page and at the side, and printed on every bill. It always stands on white, and prints in solid black. To use another one, pick a dark logo on a white or see-through background.</span></div>
+    <div className="two"><Text label="Name" value={f.name} set={t('name')} /><Text label="Name in Arabic" help="Shown on the sign-in page" value={f.name2} set={t('name2')} dir="auto" /></div><Text label="Short line under the name" value={f.line} set={t('line')} /><Text label="Address" value={f.address} set={t('address')} /><div className="two"><Text label="Phone numbers" value={f.phone} set={t('phone')} placeholder="081 235 0000" /><Text label="Website or Facebook page" value={f.web} set={t('web')} /></div><Text label="Tax number, if you have one" value={f.tax_no} set={t('tax_no')} />
     <div className="col gap6"><h3>Colour of the system</h3><div className="chips">{Object.entries(COLOURS).map(([k, [n, c]]) => <button key={k} className="chip" style={f.colour === k ? { borderColor: c, boxShadow: `0 0 0 2px ${c}` } : undefined} aria-pressed={f.colour === k} onClick={() => { set({ ...f, colour: k }); paint(k); }}><i style={{ width: 18, height: 18, borderRadius: 9, background: c }} />{n}</button>)}</div></div>
     <Act className="main-btn" run={() => save({ shop: f })}>Save</Act></section>;
 }

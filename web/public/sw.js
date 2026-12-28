@@ -1,6 +1,6 @@
 // Keeps the program and the dish pictures on the device, so the till opens and sells without internet.
-const SHELL = 'shell-1', PICS = 'pics-1';
-self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(SHELL).then((c) => c.add(new Request('/', { cache: 'reload' })))); });
+const SHELL = 'shell-2', PICS = 'pics-1';
+self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(SHELL).then((c) => c.addAll(['/', '/logo.webp', '/symbol.webp', '/logo-print.png'].map((x) => new Request(x, { cache: 'reload' }))))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== SHELL && x !== PICS).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
@@ -13,7 +13,7 @@ self.addEventListener('fetch', (e) => {
     })());
     return;
   }
-  const keep = /^\/(assets|pic|food)\//.test(u.pathname) || /\.(svg|png|webmanifest)$/.test(u.pathname);
+  const keep = /^\/(assets|pic|food)\//.test(u.pathname) || /\.(ico|png|webp|webmanifest)$/.test(u.pathname);
   if (keep) e.respondWith((async () => {
     const c = await caches.open(/^\/(pic|food)\//.test(u.pathname) ? PICS : SHELL), hit = await c.match(e.request);
     if (hit) return hit;

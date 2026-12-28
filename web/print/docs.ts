@@ -1,6 +1,6 @@
 // What stands on each piece of paper.
 import { TYPES, local, pct, rs, showPhone } from '../../shared/calc';
-import type { Settings } from '../../shared/settings';
+import { LOGO, type Settings } from '../../shared/settings';
 import type { Order } from '../../shared/types';
 import type { Line } from '../../shared/calc';
 import type { Op } from './roll';
@@ -12,10 +12,11 @@ export const when = (ms: number) => `${dayText(local(ms).toISOString().slice(0, 
 export const place = (o: Pick<Order, 'type' | 'table_name'>) => (o.type === 'dine' && o.table_name ? o.table_name : TYPES[o.type]);
 const money = (n: number) => { const v = rs(Math.abs(n), false); return n < 0 ? '-' + v : v; };
 
-export function receipt(o: Order, s: Pick<Settings, 'shop' | 'receipt'> & { sales: Pick<Settings['sales'], 'methods'> & { charges?: Settings['sales']['charges'] } }, more: { copy?: string; again?: boolean } = {}): Op[] {
+export function receipt(o: Order, s: Pick<Settings, 'shop' | 'receipt'> & { sales: Pick<Settings['sales'], 'methods'> & { charges?: Settings['sales']['charges'] } }, more: { copy?: string; again?: boolean; colour?: boolean } = {}): Op[] {
   const paid = o.status === 'paid', live = o.lines.filter((l) => !l.cancelled), c = s.shop, r = s.receipt, out: Op[] = [], cash = o.payments.filter((p) => p.amount > 0), back = cash.reduce((n, p) => n + Math.max(0, p.given - p.amount), 0);
-  if (c.logo) out.push({ t: 'logo', src: c.logo }); else if (c.name2) out.push({ t: 'text', v: c.name2, s: 1.5, b: true, a: 'center' });
-  out.push({ t: 'text', v: c.name, s: 1.55, b: true, a: 'center' });
+  // Our own logo already says the name. One the owner adds may not, so the name goes under it.
+  out.push({ t: 'logo', src: c.logo || (more.colour ? LOGO.full : LOGO.print), alt: c.name });
+  if (c.logo) out.push({ t: 'text', v: c.name, s: 1.55, b: true, a: 'center' });
   if (c.line) out.push({ t: 'text', v: c.line, s: 0.88, a: 'center' });
   for (const v of [c.address, c.phone && `Tel ${c.phone}`, c.web, c.tax_no && `Tax no. ${c.tax_no}`]) if (v) out.push({ t: 'text', v, s: 0.88, a: 'center' });
   out.push({ t: 'rule', kind: 'weave' });

@@ -127,5 +127,10 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-si
 .shot { border-radius: 12px; overflow: hidden; } .shot .pic { width: 100%; aspect-ratio: 4 / 3; height: auto; }
 .dish { padding: 0; }
 /* Logos are often dark, so they stand on white here. */
-.mark img, .door .side img { background: #fff; border-radius: 10px; padding: 5px; object-fit: contain; } .door .side img { border-radius: 16px; padding: 12px; }
+.mark img, .door .side img { background: #fff; border-radius: 10px; padding: 5px; object-fit: contain; } .door .side img { border-radius: 20px; padding: 18px 22px; width: auto; height: min(330px, 42vh); max-height: none; max-width: 100%; align-self: flex-start; }
+@media (min-width: 821px) { .door .side .ar { margin: auto 0 14px; } }
+.splash { min-height: 100dvh; display: grid; place-items: center; background: #fff; } .splash img { width: auto; height: min(300px, 46vh); animation: splash 1.6s ease-in-out infinite alternate; } @keyframes splash { from { opacity: 1; } to { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .splash img { animation: none; } }
+@media (max-width: 820px) { .door .side img { height: 132px; max-height: none; padding: 10px 14px; border-radius: 14px; } }
 .sides > *, .two > *, .three > * { min-width: 0; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

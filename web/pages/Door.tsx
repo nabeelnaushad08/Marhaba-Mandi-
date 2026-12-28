@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, KeyRound, TabletSmartphone } from 'lucide-react';
 import type { Shop } from '../../shared/settings';
-import { DEFAULTS } from '../../shared/settings';
+import { DEFAULTS, LOGO } from '../../shared/settings';
 import { ROLES, type Role } from '../../shared/access';
 import { get, passwordKey, pinKey, post } from '../api';
 import { oops, paint, refresh } from '../store';
@@ -16,8 +16,9 @@ export default function Door() {
   const shop = d?.shop ?? DEFAULTS.shop;
   return <div className="door">
     <div className="side">
-      {shop.logo ? <img src={shop.logo} alt={shop.name} /> : <div className="ar" lang="ar" dir="rtl" style={{ textAlign: 'left' }}>{shop.name2}</div>}
-      <h1>{shop.name}</h1>
+      <img src={shop.logo || LOGO.full} alt="" />
+      <h1 className={shop.logo ? '' : 'sr'}>{shop.name}</h1>
+      {shop.name2 && <div className="ar" lang="ar" dir="rtl" style={{ textAlign: 'left' }}>{shop.name2}</div>}
       <p className="hide-s">{shop.line}</p>
     </div>
     <div className="form"><div>

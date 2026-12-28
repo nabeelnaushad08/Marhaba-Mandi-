@@ -68,3 +68,7 @@ npm test             # the arithmetic
 npm run test:api     # the server, with pretend WhatsApp and Google
 npm run test:ui      # the screens in Chrome, with a pretend printer
 ```
+
+## Logo
+
+The logo files in `web/public` (sign-in page, side bar, bills, icons, link preview) are all made from one picture: `node scripts/logo.mjs "logo with a see-through background.png"`. After changing them, raise the `shell-2` number in `web/public/sw.js` so devices fetch the new ones. The link preview uses the full web address in `web/index.html`. The owner can use another logo in Settings, Restaurant and logo.

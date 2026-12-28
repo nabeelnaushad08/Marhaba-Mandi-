@@ -1,5 +1,6 @@
 // Everything printed is first drawn as a picture in printer dots. That way the logo, Arabic, Sinhala and Tamil come out
 // right on every thermal printer, whatever letters the printer itself knows. The same drawing is the preview on the screen.
+import { LOGO } from '../../shared/settings';
 import qrcode from 'qrcode-generator';
 
 export type Op =
@@ -8,7 +9,7 @@ export type Op =
   | { t: 'rule'; kind?: 'dots' | 'line' | 'weave' }
   | { t: 'gap'; h: number }
   | { t: 'block'; v: string; s?: number }
-  | { t: 'logo'; src: string }
+  | { t: 'logo'; src: string; /** Printed in its place if the picture is missing. */ alt: string }
   | { t: 'qr'; v: string };
 
 /** Paper widths and the dots a printer of that width really has. */
@@ -22,10 +23,10 @@ const letters = (w: string) => [...new Intl.Segmenter().segment(w)].map((x) => x
 
 /** Grey becomes fine dots, because the paper knows only black and white. */
 const GRAIN = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-function dots(px: ImageData) {
+function dots(px: ImageData, solid: boolean) {
   for (let y = 0; y < px.height; y++) for (let x = 0; x < px.width; x++) {
     const i = (y * px.width + x) * 4, a = px.data[i + 3] / 255, grey = (px.data[i] * 0.299 + px.data[i + 1] * 0.587 + px.data[i + 2] * 0.114) * a + 255 * (1 - a), light = ((grey - 70) * 255) / 165;
-    px.data.fill(light > (GRAIN[(y & 3) * 4 + (x & 3)] + 0.5) * 16 ? 255 : 0, i, i + 3); px.data[i + 3] = 255;
+    px.data.fill(light > (solid ? 128 : (GRAIN[(y & 3) * 4 + (x & 3)] + 0.5) * 16) ? 255 : 0, i, i + 3); px.data[i + 3] = 255;
   }
   return px;
 }
@@ -76,7 +77,7 @@ export async function draw(ops: Op[], W: number, large = false, sharp = 1): Prom
       } else { todo.push(() => { if (o.kind === 'line') g.fillRect(M, at, W - 2 * M, 3); else for (let x = M; x < W - M; x += 10) g.fillRect(x, at, 5, 2); }); y += 9; }
     }
     if (o.t === 'block') { const s = o.s ?? 1.6, rows = wrap(o.v, W - 24, s, true), h = rows.length * lh(s) + 8, at = y; todo.push(() => g.fillRect(0, at, W, h)); y += 4; for (const l of rows) { put(l, W / 2, s, true, 'center', '#fff'); y += lh(s); } y += 8; }
-    if (o.t === 'logo') { const i = images.get(o.src); if (i) { const k = Math.min((W * 0.62) / i.naturalWidth, (W * 0.34) / i.naturalHeight), w = Math.round(i.naturalWidth * k), h = Math.round(i.naturalHeight * k), at = y; todo.push(() => { const x = Math.round((W - w) / 2); g.drawImage(i, x, at, w, h); if (sharp === 1) g.putImageData(dots(g.getImageData(x, at, w, h)), x, at); }); y += h + 8; } }
+    if (o.t === 'logo') { const i = images.get(o.src); if (i) { const k = Math.min((W * 0.62) / i.naturalWidth, (W * 0.52) / i.naturalHeight), w = Math.round(i.naturalWidth * k), h = Math.round(i.naturalHeight * k), at = y; todo.push(() => { const x = Math.round((W - w) / 2); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(x, at, w, h); g.fillStyle = '#000'; g.drawImage(i, x, at, w, h); if (sharp === 1) g.putImageData(dots(g.getImageData(x, at, w, h), o.src === LOGO.print), x, at); }); y += h + 12; } else { put(o.alt, W / 2, 1.55, true, 'center'); y += lh(1.55); } }
     if (o.t === 'qr') { const q = qrcode(0, 'M'); q.addData(o.v); q.make(); const c = q.getModuleCount(), d = Math.max(3, Math.floor((W * 0.36) / c)), at = y + 6, x0 = Math.round((W - c * d) / 2); todo.push(() => { for (let r = 0; r < c; r++) for (let k = 0; k < c; k++) if (q.isDark(r, k)) g.fillRect(x0 + k * d, at + r * d, d, d); }); y += c * d + 14; }
   }
   cv.width = W * sharp; cv.height = (y + 6) * sharp;

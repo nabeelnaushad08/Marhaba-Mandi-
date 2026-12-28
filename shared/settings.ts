@@ -1,7 +1,7 @@
 // Everything the owner can change under Settings, with what a new restaurant starts with.
 import type { Charge } from './calc';
 
-export interface Shop { name: string; name2: string; line: string; address: string; phone: string; web: string; tax_no: string; /** Picture id. Empty until the logo is added. */ logo: string; colour: string }
+export interface Shop { name: string; name2: string; line: string; address: string; phone: string; web: string; tax_no: string; /** A picture added by the owner. Empty: the Marhaba Mandi logo that comes with the system. */ logo: string; colour: string }
 export interface Receipt { greeting: string; /** Closing lines. A different one is printed on each bill, in turn. */ wishes: string[]; invite: string; qr: string; qr_label: string; show_cashier: boolean; font: 'normal' | 'large' }
 export interface Method { id: string; name: string; on: boolean }
 export interface Sales { prefix: string; /** Hour the business day starts. */ start_hour: number; round: number; charges: Charge[]; methods: Method[]; delivery_fee: number; notes: string[]; reasons: string[]; /** Most a cashier can take off without a manager, in hundredths of a percent. */ free_discount: number }
@@ -9,6 +9,8 @@ export interface Kitchen { stations: { id: string; name: string }[]; /** The nam
 export interface Messages { receipt_text: string; auto_receipt: boolean }
 export interface Settings { shop: Shop; receipt: Receipt; sales: Sales; kitchen: Kitchen; messages: Messages }
 
+/** The logo that comes with the system, made by scripts/logo.mjs: whole, the dome without the name, and solid black for thermal printers. */
+export const LOGO = { full: '/logo.webp', symbol: '/symbol.webp', print: '/logo-print.png' };
 export const COLOURS: Record<string, [name: string, main: string, dark: string]> = {
   pomegranate: ['Pomegranate', '#9c1c3c', '#6d0f27'], palm: ['Palm green', '#12664a', '#0a4532'], indigo: ['Night indigo', '#33408f', '#212b66'],
   oud: ['Oud brown', '#7a4522', '#532d13'], teal: ['Sea teal', '#0f6673', '#08454e'], charcoal: ['Charcoal', '#3a3a42', '#232329'],

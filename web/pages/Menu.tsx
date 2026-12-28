@@ -23,10 +23,10 @@ export default function Menu() {
     {item && <EditItem i={item} close={() => edit(null)} />}{group && <EditGroup g={group} close={() => editGroup(null)} />}{offer && <EditOffer o={offer} close={() => editOffer(null)} />}{cats && <Categories close={() => editCats(false)} />}
   </div></div>;
 }
-export function Upload({ value, set, max, dish, name }: { value: string; set: (url: string) => void; max: number; dish?: boolean; name: string }) {
+export function Upload({ value, set, max, dish, name, own }: { /** Shown and used when none is added. */ own?: string; value: string; set: (url: string) => void; max: number; dish?: boolean; name: string }) {
   const f = useRef<HTMLInputElement>(null), [busy, wait] = useState(false);
-  return <div className="row"><div style={{ width: 148 }}>{dish ? <div className="shot"><Pic src={value} name={name || '?'} /></div> : value ? <img src={value} alt="" style={{ maxWidth: 148, maxHeight: 110, objectFit: 'contain' }} /> : <div className="pic none" style={{ aspectRatio: '4/3', borderRadius: 12, fontSize: 14 }}>No logo yet</div>}</div>
-    <div className="col gap6"><button type="button" className="btn" disabled={busy} onClick={() => f.current!.click()}><Camera size={18} />{busy ? 'Saving' : value ? 'Change picture' : 'Add picture'}</button>{value && <button type="button" className="btn sm plain" onClick={() => set('')}>Take it off</button>}</div>
+  return <div className="row"><div style={{ width: 148 }}>{dish ? <div className="shot"><Pic src={value} name={name || '?'} /></div> : value || own ? <img src={value || own} alt="" style={{ maxWidth: 148, maxHeight: 110, objectFit: 'contain' }} /> : <div className="pic none" style={{ aspectRatio: '4/3', borderRadius: 12, fontSize: 14 }}>No logo yet</div>}</div>
+    <div className="col gap6"><button type="button" className="btn" disabled={busy} onClick={() => f.current!.click()}><Camera size={18} />{busy ? 'Saving' : value || own ? 'Change picture' : 'Add picture'}</button>{value && <button type="button" className="btn sm plain" onClick={() => set('')}>{own ? 'Use the Marhaba Mandi logo' : 'Take it off'}</button>}</div>
     <input ref={f} type="file" accept="image/*" hidden onChange={async (e) => { const x = e.target.files?.[0]; e.target.value = ''; if (!x) return; wait(true); try { set(await uploadPicture(x, max, dish)); } catch (er) { oops(er); } wait(false); }} /></div>;
 }
 type Row = { id: string; name: string; price: number | null; cost: number | null };
