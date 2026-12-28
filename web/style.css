@@ -126,3 +126,5 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-si
 @media (max-width: 760px) { .key { display: none; } .head { flex-wrap: wrap; } .head > .grow { min-width: 55%; } }
 .shot { border-radius: 12px; overflow: hidden; } .shot .pic { width: 100%; aspect-ratio: 4 / 3; height: auto; }
 .dish { padding: 0; }
+/* Logos are often dark, so they stand on white here. */
+.mark img, .door .side img { background: #fff; border-radius: 10px; padding: 5px; object-fit: contain; } .door .side img { border-radius: 16px; padding: 12px; }
