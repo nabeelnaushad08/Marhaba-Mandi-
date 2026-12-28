@@ -1,7 +1,7 @@
 // Who may do what. Each kind of login starts with these, and the owner can switch single ones on or off for one person.
 export const PERMS = {
   order: 'Take orders', pay: 'Take payments and print bills', till: 'Open and close the cash drawer', kitchen: 'Use the kitchen screen', soldout: 'Mark dishes as sold out',
-  discount: 'Give a discount by hand', cancel: 'Cancel dishes already sent to the kitchen, and whole orders', refund: 'Give money back on a paid bill',
+  discount: 'Give a discount by hand', cancel: 'Cancel dishes already sent to the kitchen, and whole orders', refund: 'Give money back, and cancel a paid bill', correct: 'Correct a paid bill, how it was paid, or bring back a cancelled order',
   customers: 'See and change customers', messages: 'Send WhatsApp messages', reserve: 'Take reservations',
   menu: 'Change the menu, prices and offers', expenses: 'Write down expenses', reports: 'See sales and reports', settings: 'Change settings and staff',
 } as const;

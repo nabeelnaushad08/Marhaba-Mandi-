@@ -72,3 +72,9 @@ npm run test:ui      # the screens in Chrome, with a pretend printer
 ## Logo
 
 The logo files in `web/public` (sign-in page, side bar, bills, icons, link preview) are all made from one picture: `node scripts/logo.mjs "logo with a see-through background.png"`. After changing them, raise the `shell-2` number in `web/public/sw.js` so devices fetch the new ones. The link preview uses the full web address in `web/index.html`. The owner can use another logo in Settings, Restaurant and logo.
+
+## Correcting bills
+
+A paid bill is never edited in silence. "Correct this bill" opens it again (`orders.fixed` counts how often, `orders.was` keeps the total before), the usual order tools change it, and paying it again collects or gives back only the difference. Sales are always `paid - refunded` of paid bills. `orders.let_go` is money given back as a kindness, which is not asked for again. Every step is in `audit` with the bill's id. The permission is `correct`: managers have it, and the owner can give it to others under Staff.
+
+Bill numbers follow `sales.numbers` in the settings (`src/numbers.ts`). `day_numbers` holds one count for each day, month or year, or `all`.

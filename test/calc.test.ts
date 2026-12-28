@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type Offer, type Rules, addDays, billNumber, dayOf, dayStart, notes, offerRuns, phone, priced, rs, showPhone, totals } from '../shared/calc';
+import { type Offer, type Rules, addDays, type Numbers, billNumber, countKey, dayOf, dayStart, notes, offerRuns, offlineNumber, owing, phone, priced, rs, showPhone, totals } from '../shared/calc';
 
 const at = Date.parse('2026-12-28T08:00:00Z'); // Monday 1:30 in the afternoon in Sri Lanka
 const line = (item_id: string, category_id: string, price: number, qty = 1, cancelled = 0) => ({ item_id, category_id, price, qty, cancelled });
@@ -48,7 +48,17 @@ describe('offers run', () => {
 describe('days and numbers', () => {
   it('a bill after midnight belongs to the evening before', () => { expect(dayOf(Date.parse('2026-12-28T20:00:00Z'), 4)).toBe('2026-12-28'); expect(dayOf(Date.parse('2026-12-28T22:31:00Z'), 4)).toBe('2026-12-29'); });
   it('starts a day at its hour', () => expect(dayOf(dayStart('2027-01-01', 4), 4)).toBe('2027-01-01'));
-  it('numbers', () => { expect(billNumber('MM', '2026-12-28', 14)).toBe('MM-261228-014'); expect(addDays('2026-12-31', 1)).toBe('2027-01-01'); });
+  it('bill numbers, as the owner wants them', () => {
+    const n = (x: Partial<Numbers> = {}): Numbers => ({ date: 'day', sep: '-', digits: 3, restart: 'day', first: 1, ...x }), d = '2026-12-28';
+    expect(billNumber('MM', n(), d, 14)).toBe('MM-261228-014'); expect(billNumber('MM', n({ date: 'month', sep: '/', digits: 4 }), d, 7)).toBe('MM/2612/0007'); expect(billNumber('INV', n({ date: 'year' }), d, 1200)).toBe('INV-2026-1200');
+    expect(billNumber('', n({ date: 'none', digits: 5 }), d, 5001)).toBe('05001'); expect(billNumber('A', n({ date: 'none', sep: '', digits: 1 }), d, 5)).toBe('A5'); expect(offlineNumber('', d, 'AB-1')).toBe('261228-AB-1');
+    expect((['day', 'month', 'year', 'never'] as const).map((restart) => countKey(n({ restart }), d))).toEqual([d, '2026-12', '2026', 'all']);
+  });
+  it('what is left to pay', () => {
+    const o = (total: number, paid: number, refunded = 0, let_go = 0) => owing({ total, paid, refunded, let_go });
+    expect([o(1000, 0), o(1000, 400), o(800, 1000), o(1000, 1000), o(1000, 1000, 200, 200), o(700, 1000, 200, 200), o(0, 1000, 200, 200)]).toEqual([1000, 600, -200, 0, 0, -300, -800]);
+  });
+  it('days', () => { expect(addDays('2026-12-31', 1)).toBe('2027-01-01'); });
   it('money', () => { expect(rs(1234550)).toBe('Rs 12,345.50'); expect(rs(-500)).toBe('-Rs 5'); expect(notes(432000)).toEqual([432000, 440000, 450000, 500000, 600000, 1000000].filter((x) => notes(432000).includes(x))); });
   it('phones', () => { for (const p of ['0771234567', '+94 77 123 4567', '94771234567', '771234567']) expect(phone(p)).toBe('94771234567'); expect(phone('07712')).toBe(''); expect(showPhone('94771234567')).toBe('077 123 4567'); });
 });

@@ -21,7 +21,7 @@ export interface Offer {
 export interface Charge { id: string; name: string; kind: 'percent' | 'amount'; value: number; types: OrderType[]; on: boolean; tax: boolean }
 export interface Extra { id: string; name: string; price: number }
 /** What the screen sends for one dish. */
-export interface Pick { id: string; item_id: string; portion_id: string; options: string[]; qty: number; note: string }
+export interface Pick { id: string; item_id: string; portion_id: string; options: string[]; qty: number; note: string; /** Something that is not on the menu, with its name and price typed in. Its item_id is 'own'. */ own?: { name: string; price: number; station: string } }
 export interface Line {
   id: string; item_id: string; category_id: string; name: string; name2: string; portion: string; /** For one, extras included. */ price: number;
   extras: Extra[]; qty: number; note: string; station: string; ticket_id: string; cancelled: number;
@@ -40,8 +40,24 @@ export const dayOf = (ms: number, startHour: number) => new Date(ms + OFFSET - s
 export const dayStart = (day: string, startHour: number) => Date.parse(day + 'T00:00:00Z') - OFFSET + startHour * 36e5;
 export const addDays = (day: string, n: number) => new Date(Date.parse(day + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 
-/** MM-261228-014 is the 14th order of 28 December 2026. */
-export const billNumber = (prefix: string, day: string, no: number | string) => `${prefix}-${day.slice(2).replaceAll('-', '')}-${String(no).padStart(3, '0')}`;
+/** How bill numbers look and when they start again. The owner chooses it in Settings. */
+export interface Numbers { date: 'day' | 'month' | 'year' | 'none'; sep: '-' | '/' | ''; digits: number; restart: 'day' | 'month' | 'year' | 'never'; /** The first number after each new start. */ first: number }
+/** Everything before the counting part: MM-261228- on 28 December 2026. */
+export function billStem(prefix: string, n: Numbers, day: string): string {
+  const date = { day: day.slice(2).replaceAll('-', ''), month: day.slice(2, 7).replace('-', ''), year: day.slice(0, 4), none: '' }[n.date];
+  return [prefix, date].filter(Boolean).map((x) => x + n.sep).join('');
+}
+export const billNumber = (prefix: string, n: Numbers, day: string, no: number) => billStem(prefix, n, day) + String(no).padStart(n.digits, '0');
+/** A sale without internet carries the date and the two letters of its device, whatever the owner chose, so it never meets another one. */
+export const offlineNumber = (prefix: string, day: string, no: string) => [prefix, day.slice(2).replaceAll('-', ''), no].filter(Boolean).join('-');
+/** Which count a bill belongs to: one for each day, month or year, or a single one for good. */
+export const countKey = (n: Numbers, day: string) => ({ day, month: day.slice(0, 7), year: day.slice(0, 4), never: 'all' })[n.restart];
+/** A count that starts again needs a date in the number that changes with it, or two bills would get the same one. */
+export const DATES_FOR: Record<Numbers['restart'], Numbers['date'][]> = { day: ['day'], month: ['month', 'day'], year: ['year', 'month', 'day'], never: ['none', 'year', 'month', 'day'] };
+
+type Paid = { total: number; paid: number; refunded: number; let_go: number };
+/** What the customer still has to pay. Below zero: what they must get back. */
+export const owing = (o: Paid) => Math.max(o.total - (o.paid - o.refunded) - o.let_go, o.refunded - o.paid);
 
 /** Season dates follow the business day, so an offer for the 28th lasts until closing time that night. Hours follow the clock. */
 export function offerRuns(o: Offer, type: OrderType, at: number, startHour: number): boolean {
@@ -92,6 +108,8 @@ export type Billable = { [K in 'item_id' | 'category_id' | 'price' | 'qty']: Lin
 
 /** Turns a choice on the screen into a bill line, or says what is wrong with it. */
 export function priced(p: Pick, menu: { items: Item[]; groups: Group[] }): Omit<Line, 'ticket_id'> | string {
+  if (!Number.isSafeInteger(p.qty) || p.qty < 1 || p.qty > 500) return 'The quantity is not valid';
+  if (p.own) return { id: p.id, item_id: 'own', category_id: 'own', name: p.own.name, name2: '', portion: '', price: p.own.price, extras: [], qty: p.qty, note: p.note, station: p.own.station, cancelled: 0 };
   const item = menu.items.find((i) => i.id === p.item_id && i.active);
   if (!item) return 'A dish on this order is no longer on the menu';
   const portion = item.portions.find((x) => x.id === p.portion_id);
@@ -103,7 +121,6 @@ export function priced(p: Pick, menu: { items: Item[]; groups: Group[] }): Omit<
     if (chosen.length > g.max) return `${item.name}: too many chosen for ${g.name.toLowerCase()}`;
     extras.push(...chosen.map((o) => ({ id: o.id, name: o.name, price: o.price })));
   }
-  if (!Number.isSafeInteger(p.qty) || p.qty < 1 || p.qty > 500) return `The quantity of ${item.name} is not valid`;
   return { id: p.id, item_id: item.id, category_id: item.category_id, name: item.name, name2: item.name2, portion: item.portions.length > 1 ? portion.name : '', price: portion.price + extras.reduce((n, e) => n + e.price, 0), extras, qty: p.qty, note: p.note, station: item.station, cancelled: 0 };
 }
 

@@ -1,6 +1,7 @@
-import { type Ctx, HttpError, all, arr, audit, can, date, flag, id, int, keep, one, oneOf, optInt, save, setting, settings, stmt, str, strs, tell } from './lib';
-import { TYPES, type OrderType, type Portion } from '../shared/calc';
+import { type Ctx, HttpError, all, arr, audit, can, date, flag, id, int, keep, one, oneOf, optInt, save, setting, settings, stmt, str, strs, tell, today } from './lib';
+import { TYPES, billNumber, type OrderType, type Portion } from '../shared/calc';
 import { COLOURS, type Settings, withDefaults } from '../shared/settings';
+import { numbersFrom, startAt } from './numbers';
 
 const done = (c: Ctx) => { tell(c, { t: 'start' }); return { ok: true }; };
 const types = (v: unknown) => arr(v, 'Kind of order', 3).map((x) => oneOf(x, Object.keys(TYPES) as OrderType[], 'Kind of order'));
@@ -98,11 +99,11 @@ export async function saveSettings(c: Ctx) {
     now.receipt = { greeting: S(x.greeting, 'Greeting', 150), wishes: strs(x.wishes, 'Closing lines', 20, 300), invite: S(x.invite, 'Invitation', 200), qr, qr_label: S(x.qr_label, 'Text under the code', 60), show_cashier: !!x.show_cashier, font: x.font === 'large' ? 'large' : 'normal' };
   }
   if (b.sales) {
-    const x = b.sales, prefix = S(x.prefix, 'Bill letters', 5, true).toUpperCase(); if (!/^[A-Z0-9]{1,5}$/.test(prefix)) throw new HttpError(400, 'Bill letters can only be letters and numbers');
+    const x = b.sales, { prefix, numbers } = numbersFrom(x.prefix, x.numbers ?? now.sales.numbers);
     const methods = arr(x.methods, 'Payment ways', 12).map((m) => ({ id: id(m.id), name: S(m.name, 'Payment way', 30, true), on: !!m.on || m.id === 'cash' }));
     if (!methods.some((m) => m.id === 'cash')) throw new HttpError(400, 'Cash cannot be removed');
     now.sales = {
-      prefix, start_hour: int(x.start_hour, 'Start of the day', 0, 12), round: int(x.round, 'Rounding', 1, 10000), methods, delivery_fee: int(x.delivery_fee, 'Delivery fee'), notes: strs(x.notes, 'Quick notes', 30, 40), reasons: strs(x.reasons, 'Reasons', 20, 60), free_discount: int(x.free_discount, 'Discount limit', 0, 10000),
+      prefix, numbers, start_hour: int(x.start_hour, 'Start of the day', 0, 12), round: int(x.round, 'Rounding', 1, 10000), methods, delivery_fee: int(x.delivery_fee, 'Delivery fee'), notes: strs(x.notes, 'Quick notes', 30, 40), reasons: strs(x.reasons, 'Reasons', 20, 60), free_discount: int(x.free_discount, 'Discount limit', 0, 10000),
       charges: arr(x.charges, 'Charges', 8).map((h) => ({ id: id(h.id), name: S(h.name, 'Charge', 30, true), kind: oneOf(h.kind, ['percent', 'amount'] as const, 'Kind'), value: int(h.value, 'Charge', 0, h.kind === 'percent' ? 10000 : 1e8), types: types(h.types), on: !!h.on, tax: !!h.tax })),
     };
   }
@@ -115,7 +116,8 @@ export async function saveSettings(c: Ctx) {
     if (!now.kitchen.ticket_copies.length || !now.kitchen.receipt_copies.length) throw new HttpError(400, 'Keep at least one copy');
   }
   if (b.messages) { if (!can(c, 'messages')) throw new HttpError(403, 'You are not allowed to do this'); now.messages = { receipt_text: S(b.messages.receipt_text, 'Message', 600, true), auto_receipt: !!b.messages.auto_receipt }; }
-  await save(c.env, [keep(c.env, 'main', now), audit(c, 'Changed settings', Object.keys(b).join(', '))]);
+  const next = optInt((c.body as any).next_number, 'Next bill number', 1, 9_999_999), list = next === null ? [] : [await startAt(c.env, now, next)];
+  await save(c.env, [keep(c.env, 'main', now), ...list, audit(c, 'Changed settings', Object.keys(b).filter((k) => k !== 'next_number').join(', ') + (next === null ? '' : `, next bill ${billNumber(now.sales.prefix, now.sales.numbers, today(now), next)}`))]);
   return done(c);
 }
 export const history = (c: Ctx) => all(c.env, 'SELECT at, user_name, action, detail FROM audit ORDER BY id DESC LIMIT 300');

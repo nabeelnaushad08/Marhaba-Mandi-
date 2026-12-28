@@ -1,7 +1,7 @@
 import { type Ctx, HttpError, all, arr, audit, flag, id, int, one, oneOf, optId, save, stmt, str, tell } from './lib';
 import { phone } from '../shared/calc';
 
-const LIST = `SELECT c.*, count(o.id) visits, coalesce(sum(o.total - o.refunded),0) spent, max(o.opened_at) last_at, (SELECT json_group_array(group_id) FROM group_members g WHERE g.customer_id = c.id) groups FROM customers c LEFT JOIN orders o ON o.customer_id = c.id AND o.status = 'paid'`;
+const LIST = `SELECT c.*, count(o.id) visits, coalesce(sum(o.paid - o.refunded),0) spent, max(o.opened_at) last_at, (SELECT json_group_array(group_id) FROM group_members g WHERE g.customer_id = c.id) groups FROM customers c LEFT JOIN orders o ON o.customer_id = c.id AND o.status = 'paid'`;
 const row = (r: any) => ({ ...r, groups: JSON.parse(r.groups) });
 export async function customers(c: Ctx) {
   const q = str(c.url.searchParams.get('q'), 'Search', 60).replace(/[%_]/g, ''), d = q.replace(/\D/g, '').replace(/^0/, '');
@@ -17,7 +17,7 @@ export async function find(c: Ctx) {
 export async function customer(c: Ctx) {
   const cid = id(c.params[0]), r = await one(c.env, `${LIST} WHERE c.id = ? GROUP BY c.id`, cid);
   if (!r) throw new HttpError(404, 'Customer not found');
-  return { customer: row(r), orders: await all(c.env, 'SELECT id, number, no, type, total, refunded, status, opened_at FROM orders WHERE customer_id = ? ORDER BY opened_at DESC LIMIT 30', cid), dishes: await all(c.env, `SELECT l.name, sum(l.qty) qty FROM orders o JOIN order_lines l ON l.order_id = o.id AND l.cancelled = 0 WHERE o.customer_id = ? AND o.status = 'paid' GROUP BY l.name ORDER BY 2 DESC LIMIT 5`, cid) };
+  return { customer: row(r), orders: await all(c.env, 'SELECT id, number, no, type, total, paid, refunded, let_go, status, opened_at FROM orders WHERE customer_id = ? ORDER BY opened_at DESC LIMIT 30', cid), dishes: await all(c.env, `SELECT l.name, sum(l.qty) qty FROM orders o JOIN order_lines l ON l.order_id = o.id AND l.cancelled = 0 WHERE o.customer_id = ? AND o.status = 'paid' GROUP BY l.name ORDER BY 2 DESC LIMIT 5`, cid) };
 }
 export async function saveCustomer(c: Ctx) {
   const b = c.body, cid = id(c.params[0]), p = phone(str(b.phone, 'Phone', 30, true)), birthday = str(b.birthday, 'Birthday', 5);

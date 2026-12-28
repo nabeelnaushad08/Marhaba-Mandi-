@@ -1,5 +1,5 @@
 // What stands on each piece of paper.
-import { TYPES, local, pct, rs, showPhone } from '../../shared/calc';
+import { TYPES, local, owing, pct, rs, showPhone } from '../../shared/calc';
 import { LOGO, type Settings } from '../../shared/settings';
 import type { Order } from '../../shared/types';
 import type { Line } from '../../shared/calc';
@@ -46,7 +46,7 @@ export function receipt(o: Order, s: Pick<Settings, 'shop' | 'receipt'> & { sale
     out.push({ t: 'rule' });
     for (const p of o.payments) out.push({ t: 'lr', l: p.amount < 0 ? `Given back (${s.sales.methods.find((m) => m.id === p.method)?.name ?? p.method})` : s.sales.methods.find((m) => m.id === p.method)?.name ?? p.method, r: money(p.amount < 0 ? p.amount : Math.max(p.given, p.amount)) });
     if (back) out.push({ t: 'lr', l: 'Balance given', r: money(back), b: true });
-    if (!paid) out.push({ t: 'lr', l: 'Still to pay', r: money(o.total - o.paid + o.refunded), b: true });
+    if (!paid) out.push({ t: 'lr', l: 'Still to pay', r: money(Math.max(0, owing(o))), b: true });
   }
   out.push({ t: 'rule', kind: 'weave' });
   if (!paid) out.push({ t: 'text', v: o.status === 'cancelled' ? 'CANCELLED' : 'Please pay at the counter', b: true, a: 'center' }, { t: 'gap', h: 4 });
@@ -54,7 +54,7 @@ export function receipt(o: Order, s: Pick<Settings, 'shop' | 'receipt'> & { sale
   if (r.wishes.length) out.push({ t: 'text', v: r.wishes[[...o.number].reduce((n, x) => n + x.charCodeAt(0), 0) % r.wishes.length], a: 'center' }, { t: 'gap', h: 8 });
   if (r.invite) out.push({ t: 'text', v: r.invite, b: true, a: 'center' });
   if (r.qr) { out.push({ t: 'qr', v: r.qr }); if (r.qr_label) out.push({ t: 'text', v: r.qr_label, s: 0.88, a: 'center' }); }
-  const foot = [more.again && 'Printed again', more.copy && more.copy !== 'Customer' && `${more.copy} copy`].filter(Boolean).join(', ');
+  const foot = [!!o.fixed && 'Corrected bill', more.again && 'Printed again', more.copy && more.copy !== 'Customer' && `${more.copy} copy`].filter(Boolean).join(', ');
   if (foot) out.push({ t: 'gap', h: 6 }, { t: 'text', v: foot, s: 0.8, a: 'center' });
   return out;
 }

@@ -132,9 +132,53 @@ await test('expenses, cash in and out, closing the drawer', async () => {
   const before = (await cashier.ok('GET', 'till')).now.expected; await cashier.ok('POST', 'expenses', { id: uid(), kind: 'Vegetables', about: 'Market', amount: 25000, from_till: true }); await cashier.ok('POST', 'till/move', { id: uid(), amount: 10000, reason: 'Change' });
   const now = (await cashier.ok('GET', 'till')).now; assert.equal(now.expected, before - 15000); const z = await cashier.ok('POST', 'till/close', { id: now.id, counted: now.expected - 100, note: '' }); assert.equal(z.expected, now.expected); assert.equal(z.counted, z.expected - 100);
 });
+const cashNow = async () => (await owner.ok('GET', 'till')).now.expected, ok1 = (method, amount) => ({ id: uid(), method, amount, given: amount });
+const sale = async (qty = 2, method = 'cash') => { const p = [pick(qty)], o = (await cashier.ok('POST', 'orders', { id: uid(), type: 'take', picks: p })).order; return (await cashier.ok('POST', `orders/${o.id}/pay`, { expect: o.total, payments: [ok1(method, o.total)] })).order; };
+await test('a paid bill is corrected: fewer dishes, money back, then more dishes, money to pay', async () => {
+  await owner.ok('POST', 'till/open', { id: uid(), float: 0 }); const o = await sale(3), one = o.total / 3, at = `orders/${o.id}`; assert.equal(await cashNow(), o.total);
+  assert.equal((await cashier.no(403, 'POST', at + '/reopen', { reason: 'Wrong item' })).code, 'approval'); await waiter.no(403, 'POST', at + '/reopen', { reason: 'Wrong item' });
+  const r = (await cashier.ok('POST', at + '/reopen', { reason: 'Wrong item', approval: { user_id: ids.manager, key: key(ids.manager + '1357') } })).order; assert.deepEqual([r.status, r.was, r.paid, r.fixed], ['open', o.total, o.total, 1]);
+  const less = (await cashier.ok('POST', at + '/cancel', { reason: 'Wrong item', quiet: true, lines: [{ id: r.lines[0].id, qty: 1 }] })).order; assert.equal(less.total, 2 * one); assert.equal(less.status, 'open');
+  assert.equal((await cashier.no(409, 'POST', at + '/pay', { expect: 2 * one, payments: [] })).code, 'giveback');
+  const done = (await cashier.ok('POST', at + '/pay', { expect: 2 * one, payments: [], give_back: { id: uid(), method: 'cash' } })).order; assert.deepEqual([done.status, done.paid - done.refunded, done.closed_at], ['paid', 2 * one, o.closed_at]); assert.equal(await cashNow(), 2 * one);
+  await owner.ok('POST', at + '/reopen', { reason: 'Forgot a dish' }); const more = await owner.ok('POST', at + '/add', { picks: [pick(1)], quiet: true }); assert.equal(more.order.total, 3 * one); assert.equal(more.order.tickets.at(-1).state, 'served'); assert.equal(more.jobs.length, 0);
+  await cashier.no(409, 'POST', at + '/pay', { expect: 3 * one, payments: [ok1('card', one + 1)] }); const end = (await cashier.ok('POST', at + '/pay', { expect: 3 * one, payments: [ok1('card', one)] })).order; assert.deepEqual([end.status, end.paid - end.refunded, end.fixed], ['paid', 3 * one, 2]); assert.equal(await cashNow(), 2 * one);
+  const h = await owner.ok('GET', at + '/history'); assert.ok(h.some((x) => x.action === 'Opened a paid bill to correct it' && x.detail.includes('Imran'))); assert.equal(h.filter((x) => x.action === 'Finished correcting a bill').length, 2);
+});
+await test('money given back for cold food is not asked for again after a correction', async () => {
+  const o = await sale(2, 'card'), at = `orders/${o.id}`; await owner.ok('POST', at + '/refund', { id: uid(), amount: 500, method: 'card', reason: 'Cold' }); await owner.ok('POST', at + '/reopen', { reason: 'Name' });
+  const p = (await owner.ok('POST', at + '/pay', { expect: o.total, payments: [] })).order; assert.deepEqual([p.status, p.paid - p.refunded], ['paid', o.total - 500]);
+});
+await test('how a bill was paid is put right, also in a drawer that is already counted', async () => {
+  const o = await sale(2), at = `orders/${o.id}`, before = await cashNow(), pay = (payments) => ({ reason: 'Pressed the wrong one', payments }), pid = o.payments[0].id; await cashier.no(403, 'POST', at + '/payments', pay([{ id: pid, method: 'card', amount: o.total }]));
+  await owner.no(400, 'POST', at + '/payments', pay([{ id: pid, method: 'card', amount: o.total - 1 }]));
+  const r = (await owner.ok('POST', at + '/payments', pay([{ id: pid, method: 'card', amount: o.total - 300 }, { id: uid(), method: 'cash', amount: 300 }]))).order; assert.equal(r.payments.length, 2); assert.equal(r.paid, o.total); assert.equal(await cashNow(), before - o.total + 300);
+  const z = (await owner.ok('GET', 'till')).now; await owner.ok('POST', 'till/close', { id: z.id, counted: z.expected - 300, note: '' });
+  await owner.ok('POST', at + '/payments', pay([{ id: pid, method: 'card', amount: o.total }])); const c = await owner.ok('GET', 'till/' + z.id); assert.equal(c.expected, c.counted); await owner.ok('POST', 'till/open', { id: uid(), float: 100000 });
+  await owner.ok('POST', at + '/reopen', { reason: 'Did not pay' }); const none = (await owner.ok('POST', at + '/payments', pay([]))).order; assert.deepEqual([none.paid, none.status], [0, 'open']); assert.equal((await cashier.ok('POST', at + '/pay', { expect: o.total, payments: [ok1('cash', o.total)] })).order.status, 'paid');
+});
+await test('a paid bill is cancelled in one step, and brought back', async () => {
+  const o = await sale(2), at = `orders/${o.id}`, before = await cashNow(), lines = o.lines.map((l) => ({ id: l.id, qty: l.qty })), body = { reason: 'Order cancelled', lines, quiet: true, give_back: { id: uid(), method: 'cash' } };
+  await cashier.no(403, 'POST', at + '/cancel', body); await owner.no(409, 'POST', at + '/cancel', { ...body, lines: [{ id: lines[0].id, qty: 1 }] }); await owner.no(409, 'POST', at + '/cancel', { ...body, give_back: undefined });
+  const r = (await owner.ok('POST', at + '/cancel', body)).order; assert.deepEqual([r.status, r.paid - r.refunded, r.total], ['cancelled', 0, 0]); assert.equal(await cashNow(), before - o.total);
+  const b = await owner.ok('POST', at + '/reopen', { reason: 'They came back', kitchen: true }); assert.deepEqual([b.order.status, b.order.total, b.order.tickets.at(-1).state], ['open', o.total, 'new']); assert.equal((await owner.ok('POST', at + '/pay', { expect: o.total, payments: [ok1('cash', o.total)] })).order.status, 'paid'); assert.equal(await cashNow(), before);
+  const w = (await cashier.ok('POST', 'orders', { id: uid(), type: 'take', picks: [pick(2)] })).order; await cashier.ok('POST', `orders/${w.id}/pay`, { expect: w.total, payments: [ok1('cash', 200)] }); const x = (await owner.ok('POST', `orders/${w.id}/cancel`, { ...body, lines: w.lines.map((l) => ({ id: l.id, qty: l.qty })), give_back: { id: uid(), method: 'cash' } })).order; assert.deepEqual([x.status, x.refunded], ['cancelled', 200]);
+});
+await test('something that is not on the menu', async () => {
+  const p = { id: uid(), item_id: 'own', portion_id: 'own', options: [], qty: 2, note: '', own: { name: 'Whole lamb', price: 4500000, station: S.settings.kitchen.stations[0].id } }; await waiter.no(403, 'POST', 'orders', { id: uid(), type: 'take', picks: [p] }); await cashier.no(400, 'POST', 'orders', { id: uid(), type: 'take', picks: [{ ...p, own: { ...p.own, station: 'nowhere' } }] });
+  const o = (await cashier.ok('POST', 'orders', { id: uid(), type: 'take', picks: [p] })).order; assert.equal(o.total, 9000000); assert.equal(o.lines[0].name, 'Whole lamb'); await cashier.ok('POST', `orders/${o.id}/pay`, { expect: o.total, payments: [ok1('card', o.total)] });
+  const z = (await owner.ok('GET', 'till')).now; await owner.ok('POST', 'till/close', { id: z.id, counted: z.expected, note: '' });
+});
+await test('the owner chooses the bill numbers', async () => {
+  const base = (await owner.ok('GET', 'start')).settings.sales, N = base.numbers, mk = async () => { const o = (await cashier.ok('POST', 'orders', { id: uid(), type: 'take', picks: [pick()] })).order; await owner.ok('POST', `orders/${o.id}/cancel`, { reason: 'Test', lines: [{ id: o.lines[0].id, qty: 1 }] }); return o.number; }, set = (prefix, numbers, next_number) => ({ sales: { ...base, prefix, numbers: { ...N, ...numbers } }, ...(next_number ? { next_number } : {}) }), last = await mk();
+  await cashier.no(403, 'POST', 'numbers', { prefix: 'A', numbers: N }); await owner.no(400, 'PUT', 'settings', set('A', { restart: 'day', date: 'month' })); await owner.no(400, 'PUT', 'settings', set('A B', {}));
+  await owner.ok('PUT', 'settings', set('INV', { restart: 'never', date: 'none', digits: 5 }, 5001)); assert.equal((await owner.ok('POST', 'numbers', { prefix: 'INV', numbers: { ...N, restart: 'never', date: 'none', digits: 5 } })).next, 5001); assert.equal(await mk(), 'INV-05001'); assert.equal(await mk(), 'INV-05002');
+  await owner.no(400, 'PUT', 'settings', set('INV', { restart: 'never', date: 'none', digits: 5 }, 5002)); await owner.ok('PUT', 'settings', set('INV', { restart: 'month', date: 'month', sep: '/', digits: 4, first: 101 })); assert.match(await mk(), /^INV\/\d{4}\/0101$/);
+  await owner.ok('PUT', 'settings', set('MM', { restart: 'year' })); const [a, b] = await Promise.all([mk(), mk()]), n = (x) => Number(x.split('-')[2]); assert.deepEqual([n(a), n(b)].sort((x, y) => x - y), [n(last) + 1, n(last) + 2]); await owner.ok('PUT', 'settings', set('MM', {})); assert.match(await mk(), /^MM-\d{6}-\d{3}$/);
+});
 await test('the report agrees with the bills', async () => {
   const day = order.day, r = await owner.ok('GET', `report?from=${day}&to=${day}`), b = (await owner.ok('GET', 'bills?day=' + day)).filter((x) => x.status === 'paid');
-  assert.equal(r.days[0].sales, b.reduce((s, x) => s + x.total - x.refunded, 0)); assert.equal(r.days[0].bills, b.length); assert.equal(r.methods.reduce((s, x) => s + x.amount, 0), r.days[0].sales);
+  assert.equal(r.days[0].sales, b.reduce((s, x) => s + x.paid - x.refunded, 0)); assert.equal(r.days[0].bills, b.length); assert.equal(r.methods.reduce((s, x) => s + x.amount, 0), r.days[0].sales);
   assert.ok((await owner.ok('GET', 'history')).some((h) => h.action === 'Closed the cash drawer'));
 });
 await test('menu: pictures, dishes, categories', async () => {
@@ -171,7 +215,7 @@ await test('a backup can be put back into an empty database', async () => {
   for (const p of ['base', month]) fs.writeFileSync(`${dir}/${p}.json`, await (await owner.raw('GET', '/api/backup/' + p)).text());
   execFileSync(process.execPath, ['scripts/restore.mjs', `${dir}/all.sql`, `${dir}/${month}.json`, `${dir}/base.json`]);
   const db = new DatabaseSync(':memory:'); for (const f of fs.readdirSync('migrations').sort()) db.exec(fs.readFileSync('migrations/' + f, 'utf8')); db.exec('BEGIN;' + fs.readFileSync(`${dir}/all.sql`, 'utf8') + 'COMMIT;');
-  const r = await owner.ok('GET', `report?from=${order.day}&to=${order.day}`), got = db.prepare("SELECT count(*) n, sum(total - refunded) s FROM orders WHERE status = 'paid'").get(); assert.equal(got.s, r.days[0].sales); assert.equal(got.n, r.days[0].bills); assert.equal(db.prepare('SELECT count(*) n FROM items').get().n > 25, true);
+  const r = await owner.ok('GET', `report?from=${order.day}&to=${order.day}`), got = db.prepare("SELECT count(*) n, sum(paid - refunded) s FROM orders WHERE status = 'paid'").get(); assert.equal(got.s, r.days[0].sales); assert.equal(got.n, r.days[0].bills); assert.equal(db.prepare('SELECT count(*) n FROM items').get().n > 25, true);
 });
 await test('a kitchen without a screen', async () => {
   await owner.ok('PUT', 'settings', { kitchen: { ...S.settings.kitchen, use_screen: false } }); const o = (await cashier.ok('POST', 'orders', { id: uid(), type: 'take', picks: [pick()] })).order; assert.equal(o.tickets[0].state, 'served'); await owner.ok('POST', `orders/${o.id}/cancel`, { reason: 'Test', lines: [{ id: o.lines[0].id, qty: 1 }] });

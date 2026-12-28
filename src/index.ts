@@ -3,6 +3,7 @@ import type { Perm } from '../shared/access';
 import type { Start } from '../shared/types';
 import * as auth from './auth';
 import * as orders from './orders';
+import { nextNumber } from './numbers';
 import * as money from './money';
 import * as M from './menu';
 import * as people from './customers';
@@ -25,7 +26,8 @@ const ROUTES: [method: string, path: string, who: Perm | Perm[] | '', run: Handl
   ['POST', 'orders', 'order', orders.create], ['GET', 'orders/:id', ['order', 'pay', 'reports'], orders.single], ['POST', 'orders/:id/add', 'order', orders.add], ['POST', 'orders/:id/edit', 'order', orders.edit],
   ['POST', 'orders/:id/cancel', 'order', orders.cancelLines], ['POST', 'orders/:id/pay', 'pay', orders.pay], ['POST', 'orders/:id/refund', 'pay', orders.refund], ['POST', 'orders/:id/split', 'order', orders.split],
   ['POST', 'orders/:id/join', 'order', orders.join], ['POST', 'orders/:id/print', 'order', orders.printBill], ['POST', 'tickets/:id', '', orders.ticket],
-  ['POST', 'jobs/take', '', orders.takeJobs], ['POST', 'jobs/end', '', orders.endJobs], ['GET', 'bills', ['pay', 'reports'], orders.bills],
+  ['POST', 'jobs/take', '', orders.takeJobs], ['POST', 'jobs/end', '', orders.endJobs], ['POST', 'orders/:id/reopen', 'order', orders.reopen], ['POST', 'orders/:id/payments', 'pay', orders.changePayments], ['GET', 'orders/:id/history', ['pay', 'reports'], orders.story],
+  ['POST', 'numbers', 'settings', nextNumber], ['GET', 'bills', ['pay', 'reports'], orders.bills],
   ['GET', 'till', 'till', money.till], ['GET', 'till/:id', 'till', money.shift], ['POST', 'till/open', 'till', money.openTill], ['POST', 'till/move', 'till', money.moveCash], ['POST', 'till/close', 'till', money.closeTill],
   ['GET', 'expenses', 'expenses', money.expenses], ['POST', 'expenses', 'expenses', money.addExpense], ['DELETE', 'expenses/:id', 'reports', money.removeExpense], ['GET', 'report', 'reports', money.report],
   ['POST', 'pictures', 'menu', M.savePicture], ['PUT', 'items/:id', 'menu', M.saveItem], ['DELETE', 'items/:id', 'menu', M.removeItem], ['POST', 'items/:id/stock', 'soldout', M.stock],

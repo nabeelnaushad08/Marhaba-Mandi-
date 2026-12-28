@@ -13,6 +13,7 @@ export interface Order {
   subtotal: number; offers: Applied[]; offer_total: number; manual: Manual | null; manual_reason: string; manual_total: number;
   charges: (Applied & { tax: boolean })[]; delivery_fee: number; rounding: number; total: number; paid: number; refunded: number;
   opened_by: string; opened_by_id: string; opened_at: number; bill_at: number | null; closed_at: number | null; closed_by: string; cancel_reason: string;
+  /** How many times it was opened again after it was closed, its total before that, and money given back that is not owed again. */ fixed: number; was: number | null; let_go: number;
   lines: Line[]; tickets: Ticket[]; payments: Payment[];
 }
 export type JobKind = 'ticket' | 'cancel' | 'bill' | 'receipt';

@@ -1,19 +1,41 @@
 // Taking the money: how much, how it is paid, and what to give back. Works for a new order and for one already open.
-import { useState } from 'react';
+import { type ReactNode, useState } from 'react';
 import { Banknote, Check, CreditCard, Landmark, MessageCircle, Printer, QrCode, Smartphone } from 'lucide-react';
-import { notes, phone, rs, showPhone } from '../../shared/calc';
+import { notes, owing, phone, rs, showPhone } from '../../shared/calc';
 import type { Job, Order } from '../../shared/types';
 import { Offline, Refused, post, uid } from '../api';
-import { type Draft, now, oops, orderBody, putOrder, reckon, refresh, sellOffline, set, toast, useStart } from '../store';
+import { type Draft, can, go, now, oops, orderBody, putOrder, reckon, refresh, sellOffline, set, toast, useStart } from '../store';
 import { printAll, printReceipt, stationsHere } from '../print/printers';
 import { Act, Money, Pad, Seg, Sheet, Text, withApproval } from '../ui';
+import { Ways } from './Correct';
 
 export const methodIcon = (id: string) => id === 'cash' ? <Banknote size={20} /> : id === 'card' ? <CreditCard size={20} /> : id === 'qr' ? <QrCode size={20} /> : id === 'bank' ? <Landmark size={20} /> : <Smartphone size={20} />;
-export function Pay({ draft, order, close, done }: { draft?: Draft; order?: Order; close: () => void; done: () => void }) {
-  const s = useStart(), due = order ? order.total - order.paid + order.refunded : reckon(draft!, s).t.total;
-  const [method, setMethod] = useState('cash'), [given, setGiven] = useState(0), [typed, setTyped] = useState(false), [ways, setWays] = useState(1), [paid, setPaid] = useState<Order | null>(null), [tel, setTel] = useState(order?.customer_phone ? showPhone(order.customer_phone) : draft?.phone ?? ''), [name, setName] = useState(order?.customer_name ?? draft?.name ?? ''), [ok, setOk] = useState(draft?.offers_ok ?? false);
+/** Runs something that needs the cash drawer. If the drawer is closed, shows the page that opens it. */
+export function useTill(): [ReactNode, (run: () => Promise<void>) => Promise<void>] {
+  const [need, set] = useState(false);
+  return [need ? <OpenTill close={() => set(false)} /> : null, async (run) => { try { await run(); } catch (e) { if (e instanceof Refused && e.code === 'till') set(true); else throw e; } }];
+}
+interface PayProps { draft?: Draft; order?: Order; close: () => void; done: () => void }
+export function Pay(p: PayProps) {
+  // Decided once: when the bill is paid nothing is owed any more, and this must not change under the cashier's hands.
+  const [settle] = useState(() => !!p.order && owing(p.order) <= 0);
+  return settle ? <Settle {...p} order={p.order!} /> : <Take {...p} />;
+}
+/** Closes a bill on which nothing is left to pay, or too much was paid. */
+function Settle({ order: o, close, done }: PayProps & { order: Order }) {
+  const back = Math.max(0, -owing(o)), [method, set1] = useState(o.payments.find((p) => p.amount > 0)?.method ?? 'cash'), [paid, setPaid] = useState<{ o: Order; back: number } | null>(null), [till, guard] = useTill();
+  if (paid) return <Done order={paid.o} back={paid.back} close={done} tel={o.customer_phone} name={o.customer_name} />;
+  if (till) return till;
+  return <Sheet title={`Finish bill ${o.number}`} onClose={close} foot={<Act className="go lg grow" run={() => guard(async () => { const r = await post(`orders/${o.id}/pay`, { payments: [], expect: o.total, ...(back ? { give_back: { id: uid(), method } } : {}) }); putOrder(r.order); setPaid({ o: r.order, back }); void printAll([], r.order, !!back && method === 'cash').catch(oops); })}><Check size={22} />{back ? `Give back ${rs(back)} and print` : 'Finish and print the bill'}</Act>}>
+    <div className="col gap6">{o.was !== null && <div className="sum"><span>Total before</span><span>{rs(o.was)}</span></div>}<div className="sum"><span>Total now</span><b>{rs(o.total)}</b></div><div className="sum"><span>Already paid</span><span>{rs(o.paid - o.refunded)}</span></div></div>
+    <div className="due"><span>{back ? 'Give back to the customer' : 'Nothing left to pay'}</span><b>{rs(back)}</b></div>
+    {!!back && <Ways value={method} set={set1} />}</Sheet>;
+}
+function Take({ draft, order, close, done }: PayProps) {
+  const s = useStart(), due = order ? owing(order) : reckon(draft!, s).t.total;
+  const [method, setMethod] = useState('cash'), [given, setGiven] = useState(0), [typed, setTyped] = useState(false), [ways, setWays] = useState(1), [paid, setPaid] = useState<Order | null>(null), [back, setBack] = useState(0), [tel, setTel] = useState(order?.customer_phone ? showPhone(order.customer_phone) : draft?.phone ?? ''), [name, setName] = useState(order?.customer_name ?? draft?.name ?? ''), [ok, setOk] = useState(draft?.offers_ok ?? false);
   const [needTill, setNeedTill] = useState(false), [parts, setParts] = useState<{ id: string; method: string; amount: number; given: number }[]>([]);
-  if (paid) return <Done order={paid} close={done} tel={tel} name={name} />;
+  if (paid) return <Done order={paid} back={back} close={done} tel={tel} name={name} />;
   const left = due - parts.reduce((n, p) => n + p.amount, 0), share = ways > 1 ? Math.min(left, Math.ceil(due / ways / 100) * 100) : left, methods = s.settings.sales.methods.filter((m) => m.on);
   const amount = method === 'cash' ? given : typed ? given : share, now1 = Math.min(amount, left), change = method === 'cash' ? Math.max(0, given - left) : 0, enough = now1 >= left;
   // Typing starts a new amount, unless one is being typed already. Whole rupees only.
@@ -36,7 +58,7 @@ export function Pay({ draft, order, close, done }: { draft?: Draft; order?: Orde
     }
     if (!r) return;
     if (!r.jobs || r.jobs.every((j) => j.id)) putOrder(r.order);
-    setPaid(r.order); void printAll(r.jobs ?? [], r.order, cash).catch(oops);
+    setBack(payments.reduce((n, p) => n + Math.max(0, p.given - p.amount), 0)); setPaid(r.order); void printAll(r.jobs ?? [], r.order, cash).catch(oops);
   };
   if (needTill) return <OpenTill close={() => setNeedTill(false)} />;
   return <Sheet wide title={order ? `Pay order ${order.no}` : 'Take payment'} onClose={close} foot={<Act className="go lg grow" disabled={method === 'cash' ? given <= 0 && left > 0 : now1 <= 0 && left > 0} run={finish}><Check size={22} />{enough ? 'Finish and print the bill' : method === 'cash' && !now1 ? 'Enter the cash you got' : `Take ${rs(now1)}, then ${rs(left - now1)} more`}</Act>}>
@@ -61,10 +83,11 @@ export function OpenTill({ close }: { close: () => void }) {
 }
 export const waLink = (to: string, text: string) => `https://wa.me/${to}?text=${encodeURIComponent(text)}`;
 export function billText(o: Order) { const s = now().start!.settings; return s.messages.receipt_text.replaceAll('{name}', o.customer_name || 'friend').replaceAll('{shop}', s.shop.name).replaceAll('{bill}', o.number).replaceAll('{total}', rs(o.total)).replaceAll('{link}', o.token ? `${location.origin}/r/${o.token}` : ''); }
-function Done({ order: o, close, tel, name }: { order: Order; close: () => void; tel: string; name: string }) {
-  const back = o.payments.reduce((n, p) => n + Math.max(0, p.given - p.amount), 0), to = phone(tel), offline = !o.token;
+function Done({ order: o, back, close, tel, name }: { order: Order; back: number; close: () => void; tel: string; name: string }) {
+  const to = phone(tel), offline = !o.token;
   return <Sheet title="Sale complete" onClose={close} foot={<button className="btn main-btn lg grow" autoFocus onClick={close}>Next customer</button>}>
     <div className="done"><span className="tag" style={{ fontSize: 16 }}>Order {o.no}</span>{back ? <><span className="big">Give back</span><span className="give">{rs(back)}</span></> : <><span className="big">Nothing to give back</span><span className="give">{rs(o.total)}</span></>}<span className="soft">Bill {o.number}{back ? `, total ${rs(o.total)}` : ' is paid'}</span>{offline && <span className="tag amber" style={{ whiteSpace: 'normal' }}>Saved on this device. It goes to the system when the internet is back.</span>}</div>
     <div className="two"><Act run={() => printReceipt(o, true)}><Printer size={19} />Print again</Act>{to && !offline ? <a className="btn" href={waLink(to, billText({ ...o, customer_name: name }))} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}><MessageCircle size={19} />Send on WhatsApp</a> : <button className="btn" disabled title="Needs the customer's phone number"><MessageCircle size={19} />Send on WhatsApp</button>}</div>
+    {!offline && can('pay') && <button className="btn plain sm" style={{ alignSelf: 'center' }} onClick={() => { close(); go(`/bills?open=${o.id}`); }}>Something wrong? Correct this bill</button>}
   </Sheet>;
 }

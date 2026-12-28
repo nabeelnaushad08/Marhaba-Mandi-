@@ -1,17 +1,17 @@
 // The selling screen: dishes with pictures on the left, the bill on the right.
 import { useMemo, useState } from 'react';
-import { Armchair, Bike, ChevronDown, ChefHat, Percent, Search, ShoppingBag, StickyNote, Trash2, UserRound, Utensils, X } from 'lucide-react';
-import { type Group, type Item, type OrderType, type Totals, pct, rs, showPhone } from '../../shared/calc';
+import { Armchair, Bike, ChevronDown, ChefHat, Pause, Percent, Play, Plus, Search, ShoppingBag, StickyNote, Trash2, UserRound, Utensils, X } from 'lucide-react';
+import { type Group, type Item, type OrderType, type Totals, TYPES, pct, rs, showPhone } from '../../shared/calc';
 import type { Order } from '../../shared/types';
 import { Refused, get, post } from '../api';
-import { type Draft, type DraftPick, addPick, can, draftNow, fresh, go, orderBody, pickKey, putOrder, reckon, refresh, setDraft, toast, use, useDraft, useStart } from '../store';
+import { type Draft, type DraftPick, addPick, can, draftNow, fresh, go, heldNow, hold, orderBody, pickKey, putOrder, reckon, refresh, setDraft, takeBack, toast, use, useDraft, useStart } from '../store';
 import { printAll, stationsHere } from '../print/printers';
-import { Act, Empty, Money, Pic, Seg, Sheet, Step, Text, withApproval } from '../ui';
+import { Act, Empty, Money, Pic, Seg, Sheet, Step, Switch, Text, withApproval } from '../ui';
 import { Pay } from './Pay';
 
 const lowest = (i: Item) => Math.min(...i.portions.map((p) => p.price));
 export default function Sell() {
-  const s = useStart(), d = useDraft(), [cat, setCat] = useState('all'), [q, setQ] = useState(''), [open, setOpen] = useState<{ item: Item; pick?: DraftPick } | null>(null), [bill, showBill] = useState(false);
+  const s = useStart(), d = useDraft(), [cat, setCat] = useState('all'), [q, setQ] = useState(''), [open, setOpen] = useState<{ item: Item; pick?: DraftPick } | null>(null), [bill, showBill] = useState(false), [own, setOwn] = useState<{ pick?: DraftPick } | null>(null);
   const inBill = useMemo(() => { const m = new Map<string, number>(); d.picks.forEach((p) => m.set(p.item_id, (m.get(p.item_id) ?? 0) + p.qty)); return m; }, [d.picks]);
   const words = q.toLowerCase().split(/\s+/).filter(Boolean), cats = s.categories.filter((c) => s.items.some((i) => i.category_id === c.id));
   const list = s.items.filter((i) => words.length ? words.every((w) => `${i.name} ${i.name2} ${i.about}`.toLowerCase().includes(w)) : cat === 'all' || (cat === 'popular' ? i.tags.includes('popular') : i.category_id === cat));
@@ -21,7 +21,7 @@ export default function Sell() {
   return <><div className="sell">
     <div className="shelf">
       <div className="shelf-top">
-        <div className="search"><Search size={20} /><input className="input" type="search" aria-label="Search dishes" placeholder="Search dishes" value={q} onChange={(e) => setQ(e.target.value)} />{q && <button aria-label="Clear search" onClick={() => setQ('')}><X size={18} /></button>}</div>
+        <div className="row"><div className="search grow"><Search size={20} /><input className="input" type="search" aria-label="Search dishes" placeholder="Search dishes" value={q} onChange={(e) => setQ(e.target.value)} />{q && <button aria-label="Clear search" onClick={() => setQ('')}><X size={18} /></button>}</div>{can('pay') && <button className="btn" aria-label="Not on the menu" onClick={() => setOwn({})}><Plus size={18} /><span className="hide-s">Not on the menu</span></button>}</div>
         <div className="cats" role="group" aria-label="Kinds of dishes">{[['all', 'All'], ...(s.items.some((i) => i.tags.includes('popular')) ? [['popular', 'Popular']] : []), ...cats.map((c) => [c.id, c.name])].map(([k, l]) => <button key={k} className={'chip' + (!q && cat === k ? ' on' : '')} aria-pressed={!q && cat === k} onClick={() => { setCat(k); setQ(''); }}>{l}</button>)}</div>
       </div>
       <div className="dishes">
@@ -31,10 +31,19 @@ export default function Sell() {
         {!list.length && <div style={{ gridColumn: '1/-1' }}><Empty title={q ? `No dish called "${q}"` : 'No dishes here yet'}>{can('menu') && <button className="btn" onClick={() => go('/menu')}>Add one in Menu</button>}</Empty></div>}
       </div>
     </div>
-    <Bill edit={(pick) => { const item = s.items.find((i) => i.id === pick.item_id); if (item) setOpen({ item, pick }); }} show={bill} hide={() => showBill(false)} />
+    <Bill edit={(pick) => { if (pick.own) { setOwn({ pick }); return; } const item = s.items.find((i) => i.id === pick.item_id); if (item) setOpen({ item, pick }); }} show={bill} hide={() => showBill(false)} />
     {!!n && <button className="bill-bar" onClick={() => showBill(true)}><span>{n} {n === 1 ? 'dish' : 'dishes'}</span><span>See the order, {rs(t.total)}</span></button>}
   </div>
-  {open && <Choose {...open} close={() => setOpen(null)} />}</>;
+  {open && <Choose {...open} close={() => setOpen(null)} />}{own && <Own {...own} close={() => setOwn(null)} />}</>;
+}
+/** Something the restaurant sells once, such as a whole lamb for a party. */
+function Own({ pick, close }: { pick?: DraftPick; close: () => void }) {
+  const s = useStart(), places = s.settings.kitchen.stations, [name, setName] = useState(pick?.own?.name ?? ''), [price, setPrice] = useState<number | null>(pick?.own?.price ?? null), [station, setStation] = useState(pick?.own?.station ?? places[0].id), [qty, setQty] = useState(pick?.qty ?? 1), [note, setNote] = useState(pick?.note ?? '');
+  const save = () => { const x = { item_id: 'own', portion_id: 'own', options: [], note: note.trim(), own: { name: name.trim(), price: price!, station } }; if (pick) setDraft({ picks: draftNow().picks.map((y) => (y.id === pick.id ? { ...y, ...x, qty, key: pickKey(x) } : y)) }); else addPick({ ...x, qty }); close(); };
+  return <Sheet title="Not on the menu" onClose={close} foot={<><Step n={qty} set={setQty} lg /><button className="btn main-btn lg grow" disabled={!name.trim() || price === null} onClick={save}>{pick ? 'Save' : 'Add'}{price !== null && `, ${rs(price * qty)}`}</button></>}>
+    <Text label="What is it?" value={name} set={setName} placeholder="Whole lamb for a party" maxLength={80} autoFocus /><Money label="Price for one (Rs)" cents={price} set={setPrice} />
+    {places.length > 1 && <div className="col"><h3>Who makes it?</h3><div className="chips">{places.map((k) => <button key={k.id} className={'chip' + (k.id === station ? ' on' : '')} aria-pressed={k.id === station} onClick={() => setStation(k.id)}>{k.name}</button>)}</div></div>}
+    <Text label="Note for the kitchen" value={note} set={setNote} maxLength={200} /></Sheet>;
 }
 
 function Choose({ item, pick, close }: { item: Item; pick?: DraftPick; close: () => void }) {
@@ -64,18 +73,19 @@ export function Sums({ t, manual }: { t: Totals; manual?: Draft['manual'] }) {
 
 function Bill({ edit, show, hide }: { edit: (p: DraftPick) => void; show: boolean; hide: () => void }) {
   const s = useStart(), d = useDraft(), online = use((x) => x.online), { lines, t, problems } = reckon(d, s), [box, open] = useState<'table' | 'guest' | 'discount' | 'note' | 'pay' | null>(null);
-  const into = d.into ? s.orders.find((o) => o.id === d.into) : undefined, table = s.tables.find((x) => x.id === d.table_id), empty = !d.picks.length;
+  const into = d.into ? s.orders.find((o) => o.id === d.into) : undefined, fixing = !!into?.fixed, [served, setServed] = useState(true), held = heldNow(), table = s.tables.find((x) => x.id === d.table_id), empty = !d.picks.length;
   const qty = (p: DraftPick, n: number) => setDraft({ picks: n ? d.picks.map((x) => (x.id === p.id ? { ...x, qty: n } : x)) : d.picks.filter((x) => x.id !== p.id) });
   const send = async () => {
     if (d.type === 'dine' && !d.into && !d.table_id && s.tables.length) { open('table'); return; }
-    const prints = stationsHere(), r = await (d.into ? post(`orders/${d.into}/add`, { picks: orderBody(d).picks, prints }) : withApproval('discount', (approval) => post('orders', orderBody(d, { expect: t.total, prints, approval })))).catch((e) => { if (e instanceof Refused && ['menu', 'left', 'total'].includes(e.code)) void refresh(); throw e; });
+    const prints = stationsHere(), r = await (d.into ? post(`orders/${d.into}/add`, { picks: orderBody(d).picks, prints, quiet: fixing && served }) : withApproval('discount', (approval) => post('orders', orderBody(d, { expect: t.total, prints, approval })))).catch((e) => { if (e instanceof Refused && ['menu', 'left', 'total'].includes(e.code)) void refresh(); throw e; });
     if (!r) return;
     putOrder(r.order); void printAll(r.jobs, null); hide();
-    toast(`Order ${r.order.no} is with the kitchen`); setDraft(fresh({ type: can('pay') ? 'take' : 'dine' })); if (d.into || !can('pay')) go('/tables');
+    toast(fixing && served ? `Added to bill ${r.order.number}` : `Order ${r.order.no} is with the kitchen`); if (fixing) { setDraft(fresh({ type: 'take' })); go(`/bills?open=${r.order.id}`); return; } setDraft(fresh({ type: can('pay') ? 'take' : 'dine' })); if (d.into || !can('pay')) go('/tables');
   };
   return <aside className={'bill' + (show ? ' show' : '')} aria-label="Current order">
     <div className="bill-top">
-      <div className="row"><h2 className="grow">{into ? `Add to order ${into.no}` : 'New order'}</h2>{(!empty || into) && <button className="btn sm danger plain" onClick={() => { setDraft(fresh({ type: d.type })); if (into) go('/tables'); }}><Trash2 size={17} />{into ? 'Leave' : 'Clear'}</button>}<button className="btn icon sm plain bill-close" aria-label="Back to the dishes" onClick={hide} style={{ display: show ? undefined : 'none' }}><X size={22} /></button></div>
+      <div className="row"><h2 className="grow">{into ? `Add to order ${into.no}` : 'New order'}</h2>{!into && !empty && <button className="btn sm plain" onClick={() => { hold(); toast('The order is on hold. The kitchen does not have it yet.'); }}><Pause size={17} />Hold</button>}{(!empty || into) && <button className="btn sm danger plain" onClick={() => { setDraft(fresh({ type: d.type })); if (into) go(fixing ? `/bills?open=${into.id}` : '/tables'); }}><Trash2 size={17} />{into ? 'Leave' : 'Clear'}</button>}<button className="btn icon sm plain bill-close" aria-label="Back to the dishes" onClick={hide} style={{ display: show ? undefined : 'none' }}><X size={22} /></button></div>
+      {!into && !!held.length && <div className="chips">{held.map((h) => { const n = h.picks.reduce((x, p) => x + p.qty, 0); return <button key={h.id} className="chip" title="Go on with this order" onClick={() => takeBack(h.id)}><Play size={15} />{h.name || s.tables.find((x) => x.id === h.table_id)?.name || TYPES[h.type]}, {n} {n === 1 ? 'dish' : 'dishes'}</button>; })}</div>}
       {into ? <p className="soft">{into.table_name || into.customer_name || 'Order'}, already {rs(into.total)}</p> : <>
         <Seg label="Kind of order" value={d.type} set={(type: OrderType) => setDraft({ type, ...(type === 'dine' ? {} : { table_id: null }) })} list={[['dine', 'Dine in'], ['take', 'Takeaway'], ['deliver', 'Delivery']]} />
         <div className="row">
@@ -92,9 +102,10 @@ function Bill({ edit, show, hide }: { edit: (p: DraftPick) => void; show: boolea
     <div className="bill-foot">
       {problems.map((x) => <p key={String(x)} style={{ color: 'var(--red)' }}>{String(x)}</p>)}
       {!into && !empty && <div className="row"><button className="btn sm grow" onClick={() => open('discount')}><Percent size={16} />{d.manual ? 'Change discount' : 'Discount'}</button><button className="btn sm grow" onClick={() => open('note')}><StickyNote size={16} />{d.note ? 'Change note' : 'Order note'}</button></div>}
+      {fixing && <Switch label="Already served" about={served ? 'Only goes on the bill' : 'Goes to the kitchen too'} on={served} set={setServed} />}
       {!empty && <Sums t={t} manual={d.manual} />}
       <div className="acts" style={can('pay') && !into ? undefined : { gridTemplateColumns: '1fr' }}>
-        <Act className={'lg' + (can('pay') && !into ? '' : ' main-btn')} disabled={empty || !!problems.length || !online} run={send}><ChefHat size={21} />{can('pay') && !into ? 'To kitchen' : 'Send to kitchen'}</Act>
+        <Act className={'lg' + (can('pay') && !into ? '' : ' main-btn')} disabled={empty || !!problems.length || !online} run={send}><ChefHat size={21} />{can('pay') && !into ? 'To kitchen' : fixing && served ? 'Add to the bill' : 'Send to kitchen'}</Act>
         {can('pay') && !into && <button className="btn lg main-btn" disabled={empty || !!problems.length} onClick={() => open(d.type === 'deliver' && !d.address ? 'guest' : 'pay')}>Pay {rs(t.total)}</button>}
       </div>
     </div>
@@ -114,14 +125,14 @@ export function Tables({ value, pick, close, guests, title = 'Choose a table' }:
   </Sheet>;
 }
 type Person = Pick<Draft, 'name' | 'phone' | 'address' | 'offers_ok' | 'delivery_fee'>;
-export function Guest({ type, value, save, close }: { type: OrderType; value: Person; save: (x: Person) => void; close: () => void }) {
+export function Guest({ type, value, save, close, fixedFee }: { type: OrderType; value: Person; /** The bill is closed, so its fee stays. */ fixedFee?: boolean; save: (x: Person) => void; close: () => void }) {
   const s = useStart(), [f, set] = useState<Person>({ name: value.name, phone: value.phone, address: value.address, offers_ok: value.offers_ok, delivery_fee: value.delivery_fee }), [found, setFound] = useState<any[]>([]);
   const look = (x: Partial<Person>, q: string) => { set({ ...f, ...x }); if (q.length > 2) get(`customers/find?q=${encodeURIComponent(q)}`).then(setFound, () => {}); else setFound([]); };
   return <Sheet title={type === 'deliver' ? 'Deliver to' : 'Customer'} onClose={close} foot={<button className="btn main-btn grow" onClick={() => save(f)}>Save</button>}>
     <Text label="Phone" type="tel" inputMode="tel" value={f.phone} set={(v) => look({ phone: v }, v)} placeholder="077 123 4567" autoFocus />
     <Text label="Name" value={f.name} set={(v) => look({ name: v }, v)} />
     {!!found.length && <div className="card flush list">{found.map((c) => <button key={c.id} onClick={() => { set({ ...f, name: c.name, phone: showPhone(c.phone), address: c.address || f.address, offers_ok: !!c.offers_ok }); setFound([]); }}><div className="grow"><div className="b">{c.name || 'No name'}</div><div className="soft small">{showPhone(c.phone)}{c.note && `, ${c.note}`}</div></div></button>)}</div>}
-    {type === 'deliver' && <><Text label="Address" area value={f.address} set={(address) => set({ ...f, address })} /><Money label="Delivery fee (Rs)" cents={f.delivery_fee ?? s.settings.sales.delivery_fee} set={(delivery_fee) => set({ ...f, delivery_fee })} /></>}
+    {type === 'deliver' && <><Text label="Address" area value={f.address} set={(address) => set({ ...f, address })} />{!fixedFee && <Money label="Delivery fee (Rs)" cents={f.delivery_fee ?? s.settings.sales.delivery_fee} set={(delivery_fee) => set({ ...f, delivery_fee })} />}</>}
     <label className="row"><input type="checkbox" checked={f.offers_ok} onChange={(e) => set({ ...f, offers_ok: e.target.checked })} style={{ width: 22, height: 22 }} /><span>This customer said yes to offers on WhatsApp</span></label>
   </Sheet>;
 }

@@ -2,7 +2,7 @@
 import { useSyncExternalStore } from 'react';
 import type { Job, Order, Start } from '../shared/types';
 import type { Perm } from '../shared/access';
-import { type Manual, type OrderType, type Pick, billNumber, dayOf, priced, totals } from '../shared/calc';
+import { type Manual, type OrderType, type Pick, dayOf, offlineNumber, priced, totals } from '../shared/calc';
 import { COLOURS, withDefaults } from '../shared/settings';
 import { Offline, Refused, api, get, post, uid } from './api';
 
@@ -85,11 +85,15 @@ const hearDraft = new Set<() => void>();
 export const draftNow = () => draft;
 export function setDraft(x: Partial<Draft>) { draft = { ...draft, ...x }; write('draft', draft); hearDraft.forEach((f) => f()); }
 export const useDraft = () => useSyncExternalStore((f) => { hearDraft.add(f); return () => hearDraft.delete(f); }, () => draft);
-export function pickKey(p: Omit<DraftPick, 'id' | 'qty' | 'key'>) { return [p.item_id, p.portion_id, [...p.options].sort().join('+'), p.note].join('|'); }
+export function pickKey(p: Omit<DraftPick, 'id' | 'qty' | 'key'>) { return [p.item_id, p.portion_id, [...p.options].sort().join('+'), p.note, p.own ? `${p.own.name} ${p.own.price} ${p.own.station}` : ''].join('|'); }
 export function addPick(p: Omit<DraftPick, 'id' | 'key'>) {
   const key = pickKey(p), old = draft.picks.find((x) => x.key === key);
   setDraft({ picks: old ? draft.picks.map((x) => (x === old ? { ...x, qty: x.qty + p.qty } : x)) : [...draft.picks, { ...p, id: uid(), key }] });
 }
+/** Orders put aside on this device while another customer is served. The kitchen does not know them yet. */
+export const heldNow = (): Draft[] => read('held', []);
+export function hold() { if (!draft.into && draft.picks.length) write('held', [...heldNow(), draft]); setDraft(fresh({ type: draft.type })); }
+export function takeBack(id: string) { const d = heldNow().find((x) => x.id === id); if (!d) return; if (!draft.into && draft.picks.length) hold(); write('held', heldNow().filter((x) => x.id !== id)); setDraft({ ...fresh(), ...d }); }
 /** The bill as it stands. Dishes that left the menu meanwhile are dropped, and named. */
 export function reckon(d: Draft, s: Start, at = Date.now()) {
   const lines = d.picks.map((p) => priced(p, s)), good = lines.filter((l) => typeof l !== 'string');
@@ -106,9 +110,9 @@ export function sellOffline(d: Draft, payments: { id: string; method: string; am
   write('offline-count', { day, n: Number(no.split('-')[1]) });
   const seats = [...new Set(lines.map((l) => l.station))].map((station) => ({ id: uid(), seq: 1, station, state: 'new' as const, at, ready_at: null, by_name: s.user.name }));
   const order: Order = {
-    id: d.id, day, no, number: billNumber(s.settings.sales.prefix, day, no), type: d.type, table_id: d.table_id, table_name: s.tables.find((x) => x.id === d.table_id)?.name ?? '', guests: d.guests, customer_id: null, customer_name: d.name, customer_phone: '', address: d.address, note: d.note, status: 'paid', rev: 0, token: '',
+    id: d.id, day, no, number: offlineNumber(s.settings.sales.prefix, day, no), type: d.type, table_id: d.table_id, table_name: s.tables.find((x) => x.id === d.table_id)?.name ?? '', guests: d.guests, customer_id: null, customer_name: d.name, customer_phone: '', address: d.address, note: d.note, status: 'paid', rev: 0, token: '',
     subtotal: t.subtotal, offers: t.offers, offer_total: t.offerTotal, manual: d.manual, manual_reason: d.manual_reason, manual_total: t.manual, charges: t.charges, delivery_fee: fee, rounding: t.rounding, total: t.total, paid: t.total, refunded: 0,
-    opened_by: s.user.name, opened_by_id: s.user.id, opened_at: at, bill_at: null, closed_at: at, closed_by: s.user.name, cancel_reason: '',
+    opened_by: s.user.name, opened_by_id: s.user.id, opened_at: at, bill_at: null, closed_at: at, closed_by: s.user.name, cancel_reason: '', fixed: 0, was: null, let_go: 0,
     lines: lines.map((l) => ({ ...l, ticket_id: seats.find((x) => x.station === l.station)!.id })), tickets: seats, payments: payments.map((p) => ({ ...p, at, by_name: s.user.name, reason: '' })),
   };
   const outbox = [...state.outbox, { order, body: orderBody(d, { expect: t.total, pay: payments, offline: { no, at } }), error: '' }];

@@ -6,7 +6,7 @@ import { lock, unlock } from './whatsapp';
 import { strongOnly } from './auth';
 
 const BASE = ['users', 'pictures', 'categories', 'items', 'option_groups', 'offers', 'dining_tables', 'customers', 'customer_groups', 'group_members', 'shifts', 'reservations', 'day_numbers'];
-const MONTH: Record<string, string> = { orders: 'day LIKE ?', order_lines: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', tickets: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', payments: 'day LIKE ?', expenses: 'day LIKE ?' };
+const MONTH: Record<string, string> = { orders: 'day LIKE ?', order_lines: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', tickets: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', payments: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', expenses: 'day LIKE ?' };
 /** Passwords, PINs and access keys never leave the database. */
 const HIDE: Record<string, string[]> = { users: ['salt', 'hash', 'pin_salt', 'pin_hash'] };
 
@@ -60,7 +60,9 @@ export async function backup(env: AppEnv): Promise<void> {
     const alive = b.folder && (await drive(env, access, `/drive/v3/files/${b.folder}?fields=trashed`).catch(() => null))?.trashed === false;
     if (!alive) { b.folder = (await drive(env, access, '/drive/v3/files?fields=id', { method: 'POST', headers: J, body: JSON.stringify({ name: 'Marhaba Mandi backups', mimeType: 'application/vnd.google-apps.folder' }) })).id; await (await lock(env, '_drive', b)).run(); }
     await put(env, access, b.folder, 'Marhaba menu customers settings.json.gz', await dump(env, 'base'));
-    await put(env, access, b.folder, `Marhaba orders ${day.slice(0, 7)}.json.gz`, await dump(env, day.slice(0, 7)));
+    // This month, and any earlier month in which a bill was corrected lately.
+    const months = new Set([day.slice(0, 7), ...(await all<{ m: string }>(env, 'SELECT DISTINCT substr(o.day, 1, 7) m FROM audit a JOIN orders o ON o.id = a.order_id WHERE a.at > ? ORDER BY m DESC LIMIT 6', Date.now() - 3 * 864e5)).map((x) => x.m)]);
+    for (const m of months) await put(env, access, b.folder, `Marhaba orders ${m}.json.gz`, await dump(env, m));
     await note(env, { at: Date.now(), ok: true, why: '' });
   } catch (e) { await note(env, { at: Date.now(), ok: false, why: e instanceof HttpError ? e.message : 'Something went wrong' }); throw e; }
 }

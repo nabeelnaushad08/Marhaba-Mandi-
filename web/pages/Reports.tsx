@@ -25,9 +25,9 @@ export default function Reports() {
       <section className="card col"><h2>{one ? 'Busy hours' : 'Sales each day'}</h2>{one ? <Columns data={hours(r.hours, s.settings.sales.start_hour)} /> : <Columns data={days(r)} />}</section>
       <div className="sides"><section className="card col"><h2>What sold best</h2><Bars data={r.items.slice(0, 10).map((i: any) => ({ name: i.name + (i.portion ? `, ${i.portion}` : ''), value: i.sales, note: `${i.qty} sold` }))} /></section>
         <div className="col gap20"><section className="card col"><h2>How people paid</h2><Bars data={r.methods.map((m: any) => ({ name: name(m.method), value: m.amount }))} /></section><section className="card col"><h2>Kind of order</h2><Bars data={r.types.map((t: any) => ({ name: TYPES[t.type as OrderType], value: t.sales, note: `${t.bills} bills` }))} /></section></div>
-        <section className="card col"><h2>By category</h2><Bars data={Object.values(r.items.reduce((m: any, i: any) => { const c = s.categories.find((x) => x.id === i.category_id)?.name ?? 'Removed category'; (m[c] ??= { name: c, value: 0 }).value += i.sales; return m; }, {})).sort((a: any, b: any) => b.value - a.value) as any} /></section>
+        <section className="card col"><h2>By category</h2><Bars data={Object.values(r.items.reduce((m: any, i: any) => { const c = s.categories.find((x) => x.id === i.category_id)?.name ?? (i.category_id === 'own' ? 'Not on the menu' : 'Removed category'); (m[c] ??= { name: c, value: 0 }).value += i.sales; return m; }, {})).sort((a: any, b: any) => b.value - a.value) as any} /></section>
         <section className="card col"><h2>By staff</h2><Bars data={r.staff.map((t: any) => ({ name: t.name, value: t.sales, note: `${t.bills} bills` }))} /></section>
-        <section className="card col"><h2>Worth knowing</h2><Rows rows={[['Discounts given', sum('discounts')], ...r.offers.map((o: any) => [`${o.name}, ${o.n} times`, o.amount]), ['Service charges', sum('service')], ['Tax', sum('tax')], ['Money given back', sum('refunded')], ['Dishes cancelled after ordering', r.cancelled.reduce((n: number, c: any) => n + c.amount, 0)], ...(r.cost.cost ? [[r.cost.missing ? 'Cost of the food, where known' : 'Cost of the food', r.cost.cost]] : [])] as [string, number][]} /></section>
+        <section className="card col"><h2>Worth knowing</h2><Rows rows={[['Bills corrected', String(r.changed.corrected)], ['Orders cancelled', String(r.changed.cancelled)], ['Discounts given', sum('discounts')], ...r.offers.map((o: any) => [`${o.name}, ${o.n} times`, o.amount]), ['Service charges', sum('service')], ['Tax', sum('tax')], ['Money given back', sum('refunded')], ['Dishes cancelled after ordering', r.cancelled.reduce((n: number, c: any) => n + c.amount, 0)], ...(r.cost.cost ? [[r.cost.missing ? 'Cost of the food, where known' : 'Cost of the food', r.cost.cost]] : [])] as [string, number | string][]} /></section>
       </div></>}
       </>}
     <Expenses from={from} to={to} tick={tick} add={() => add(true)} changed={() => again(tick + 1)} />
@@ -51,7 +51,7 @@ function Bars({ data }: { data: { name: string; value: number; note?: string }[]
   const top = Math.max(...data.map((d) => d.value), 1);
   return <div className="bars">{data.map((d) => <div className="bar" key={d.name}><span className="cut" title={d.name}>{d.name}</span><i style={{ width: `${(Math.max(0, d.value) / top) * 100}%` }} /><span className="right"><b>{rs(d.value)}</b>{d.note && <span className="soft small">, {d.note}</span>}</span></div>)}</div>;
 }
-const Rows = ({ rows }: { rows: [string, number][] }) => <div className="col gap6">{rows.map(([l, v]) => <div className="sum" key={l}><span>{l}</span><b>{rs(v)}</b></div>)}</div>;
+const Rows = ({ rows }: { rows: [string, number | string][] }) => <div className="col gap6">{rows.map(([l, v]) => <div className="sum" key={l}><span>{l}</span><b>{typeof v === 'number' ? rs(v) : v}</b></div>)}</div>;
 function download(r: any) {
   const m = (n: number) => (n / 100).toFixed(2), name = (id: string) => now().start!.settings.sales.methods.find((x) => x.id === id)?.name ?? id;
   // A name that starts like a formula must stay text in Excel.

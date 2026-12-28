@@ -34,7 +34,7 @@ export const optId = (v: unknown, name?: string) => (v ? id(v, name) : null);
 export function date(v: unknown, name: string): string { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) ? v : bad(`${name} is not a valid date`); }
 
 export const can = (c: { user: User }, p: Perm) => c.user.perms.includes(p);
-export const audit = (c: Ctx, action: string, detail = '') => stmt(c.env, 'INSERT INTO audit (at, user_name, action, detail) VALUES (?,?,?,?)', Date.now(), c.user.name, action, detail);
+export const audit = (c: Ctx, action: string, detail = '', order: string | null = null) => stmt(c.env, 'INSERT INTO audit (at, user_name, action, detail, order_id) VALUES (?,?,?,?,?)', Date.now(), c.user.name, action, detail, order);
 
 /** Runs the statements as one unit: either everything is saved or nothing is. */
 export async function save(env: AppEnv, list: D1PreparedStatement[]) {
@@ -46,6 +46,7 @@ export async function save(env: AppEnv, list: D1PreparedStatement[]) {
     if (m.includes('customer_groups.name')) throw new HttpError(409, 'There is already a group with that name');
     if (m.includes('users.username')) throw new HttpError(409, 'That username is taken');
     if (m.includes('customers.phone')) throw new HttpError(409, 'Another customer already has that phone number');
+    if (m.includes('orders.number')) throw new HttpError(409, 'That bill number is already used', 'number');
     if (m.includes('UNIQUE')) throw new HttpError(409, 'This is already saved', 'twice');
     if (m.includes('FOREIGN KEY')) throw new HttpError(400, 'Something this belongs to no longer exists. Refresh and try again.');
     throw e;

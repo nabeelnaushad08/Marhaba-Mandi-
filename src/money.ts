@@ -72,18 +72,19 @@ export async function report(c: Ctx) {
   const p = c.url.searchParams, from = date(p.get('from'), 'First day'), to = date(p.get('to'), 'Last day'), days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1;
   if (days < 1 || days > 400) throw new HttpError(400, 'Choose at most a year');
   const q = (sql: string, a = from, b = to) => stmt(c.env, sql, a, b), PAID = `status = 'paid' AND day BETWEEN ?1 AND ?2`;
-  const [byDay, before, hours, types, methods, items, staff, off, lost, spent, cost] = (await c.env.DB.batch<any>([
-    q(`SELECT day, count(*) bills, sum(total - refunded) sales, sum(offer_total + manual_total) discounts, sum(refunded) refunded, sum(guests) guests, sum((SELECT coalesce(sum(json_extract(value, '$.amount')),0) FROM json_each(charges) WHERE json_extract(value, '$.tax'))) tax, sum((SELECT coalesce(sum(json_extract(value, '$.amount')),0) FROM json_each(charges) WHERE NOT json_extract(value, '$.tax'))) service FROM orders WHERE ${PAID} GROUP BY day ORDER BY day`),
-    q(`SELECT count(*) bills, coalesce(sum(total - refunded),0) sales FROM orders WHERE ${PAID}`, addDays(from, -days), addDays(from, -1)),
-    q(`SELECT (opened_at / 60000 + 330) / 60 % 24 hour, count(*) bills, sum(total - refunded) sales FROM orders WHERE ${PAID} GROUP BY 1`),
-    q(`SELECT type, count(*) bills, sum(total - refunded) sales FROM orders WHERE ${PAID} GROUP BY type`),
+  const [byDay, before, hours, types, methods, items, staff, off, lost, spent, cost, changed] = (await c.env.DB.batch<any>([
+    q(`SELECT day, count(*) bills, sum(paid - refunded) sales, sum(offer_total + manual_total) discounts, sum(refunded) refunded, sum(guests) guests, sum((SELECT coalesce(sum(json_extract(value, '$.amount')),0) FROM json_each(charges) WHERE json_extract(value, '$.tax'))) tax, sum((SELECT coalesce(sum(json_extract(value, '$.amount')),0) FROM json_each(charges) WHERE NOT json_extract(value, '$.tax'))) service FROM orders WHERE ${PAID} GROUP BY day ORDER BY day`),
+    q(`SELECT count(*) bills, coalesce(sum(paid - refunded),0) sales FROM orders WHERE ${PAID}`, addDays(from, -days), addDays(from, -1)),
+    q(`SELECT (opened_at / 60000 + 330) / 60 % 24 hour, count(*) bills, sum(paid - refunded) sales FROM orders WHERE ${PAID} GROUP BY 1`),
+    q(`SELECT type, count(*) bills, sum(paid - refunded) sales FROM orders WHERE ${PAID} GROUP BY type`),
     q('SELECT method, sum(amount) amount, count(*) n FROM payments WHERE day BETWEEN ?1 AND ?2 GROUP BY method ORDER BY 2 DESC'),
-    q(`SELECT l.name, l.portion, l.category_id, sum(l.qty) qty, sum(l.qty * l.price) sales, sum(l.qty * l.cost) cost FROM orders o JOIN order_lines l ON l.order_id = o.id AND l.cancelled = 0 WHERE o.${PAID.replace('day', 'o.day')} GROUP BY l.item_id, l.portion ORDER BY sales DESC LIMIT 200`),
-    q(`SELECT opened_by name, count(*) bills, sum(total - refunded) sales FROM orders WHERE ${PAID} GROUP BY opened_by ORDER BY sales DESC`),
+    q(`SELECT l.name, l.portion, l.category_id, sum(l.qty) qty, sum(l.qty * l.price) sales, sum(l.qty * l.cost) cost FROM orders o JOIN order_lines l ON l.order_id = o.id AND l.cancelled = 0 WHERE o.${PAID.replace('day', 'o.day')} GROUP BY l.item_id, l.portion, CASE WHEN l.item_id = 'own' THEN l.name END ORDER BY sales DESC LIMIT 200`),
+    q(`SELECT opened_by name, count(*) bills, sum(paid - refunded) sales FROM orders WHERE ${PAID} GROUP BY opened_by ORDER BY sales DESC`),
     q(`SELECT json_extract(value, '$.name') name, count(*) n, sum(json_extract(value, '$.amount')) amount FROM orders, json_each(offers) WHERE ${PAID} GROUP BY 1 ORDER BY 3 DESC`),
     q(`SELECT l.cancel_reason reason, sum(l.qty) qty, sum(l.qty * l.price) amount FROM orders o JOIN order_lines l ON l.order_id = o.id AND l.cancelled = 1 WHERE o.day BETWEEN ?1 AND ?2 GROUP BY 1 ORDER BY 3 DESC`),
     q('SELECT kind, sum(amount) amount FROM expenses WHERE day BETWEEN ?1 AND ?2 GROUP BY kind ORDER BY 2 DESC'),
     q(`SELECT sum(l.qty * l.cost) cost, sum(l.cost IS NULL) missing FROM orders o JOIN order_lines l ON l.order_id = o.id AND l.cancelled = 0 WHERE o.${PAID.replace('day', 'o.day')}`),
+    q(`SELECT coalesce(sum(fixed > 0),0) corrected, coalesce(sum(status = 'cancelled'),0) cancelled FROM orders WHERE day BETWEEN ?1 AND ?2`),
   ])).map((r) => r.results);
-  return { from, to, days: byDay, before: before[0], hours, types, methods, items, staff, offers: off, cancelled: lost, expenses: spent, cost: cost[0] };
+  return { from, to, days: byDay, before: before[0], hours, types, methods, items, staff, offers: off, cancelled: lost, expenses: spent, cost: cost[0], changed: changed[0] };
 }
