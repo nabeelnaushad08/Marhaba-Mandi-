@@ -128,3 +128,4 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; font-si
 .dish { padding: 0; }
 /* Logos are often dark, so they stand on white here. */
 .mark img, .door .side img { background: #fff; border-radius: 10px; padding: 5px; object-fit: contain; } .door .side img { border-radius: 16px; padding: 12px; }
+.sides > *, .two > *, .three > * { min-width: 0; }
