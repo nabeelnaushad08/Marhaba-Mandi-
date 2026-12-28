@@ -14,7 +14,9 @@ import { Pay } from './Pay';
 export const owing = (o: Order) => o.total - o.paid + o.refunded;
 const readyIn = (o: Order) => o.tickets.filter((t) => t.state === 'ready');
 export default function Floor() {
-  const s = useStart(), at = useNow(), [show, setShow] = useState<string | null>(null), [choose, setChoose] = useState<Table | null>(null), order = s.orders.find((o) => o.id === show);
+  const s = useStart(), at = useNow(), [show, setShow] = useState<string | null>(null), [choose, setChoose] = useState<Table | null>(null), [paying, setPaying] = useState<Order | null>(null);
+  // A paid order leaves the list at once, but the cashier still has to see how much to give back.
+  const order = s.orders.find((o) => o.id === show) ?? (paying?.id === show ? paying : undefined);
   const areas = [...new Set(s.tables.map((t) => t.area))], rest = s.orders.filter((o) => o.type !== 'dine' || !o.table_id || !s.tables.some((t) => t.id === o.table_id)), soon = (t: Table) => s.reservations.find((r) => r.table_id === t.id && r.status === 'booked' && r.at - at < 2 * 36e5 && r.at - at > -36e5);
   const start = (t: Table) => { setDraft(fresh({ type: 'dine', table_id: t.id })); go('/sell'); };
   return <div className="page"><div className="inner">
@@ -28,7 +30,7 @@ export default function Floor() {
         {ready && <span className="rdy tag green"><BellRing size={14} />Ready</span>}
         {first && <span className="foot"><span className="b">{rs(due)}</span><span className="small">{mins(at - first.opened_at)}</span></span>}</button>; })}</div></section>)}
     {choose && <Sheet title={`${choose.name} has ${s.orders.filter((o) => o.status === 'open' && o.table_id === choose.id).length} bills`} onClose={() => setChoose(null)} foot={<button className="btn grow" onClick={() => start(choose)}><CirclePlus size={19} />New order for this table</button>}><div className="queue">{s.orders.filter((o) => o.status === 'open' && o.table_id === choose.id).map((o) => <Card key={o.id} o={o} at={at} open={() => { setChoose(null); setShow(o.id); }} />)}</div></Sheet>}
-    {order && <OrderSheet o={order} close={() => setShow(null)} show={setShow} />}
+    {order && <OrderSheet o={order} close={() => { setShow(null); setPaying(null); }} show={setShow} paying={setPaying} />}
   </div></div>;
 }
 const STATE = { new: ['In the queue', ''], cooking: ['Cooking', 'amber'], ready: ['Ready', 'green'], served: ['Served', 'blue'] } as const;
@@ -38,12 +40,12 @@ function Card({ o, at, open }: { o: Order; at: number; open: () => void }) {
   return <button className="order-card" onClick={open}><div className="row"><span className="no">{o.no}</span><span className="row gap6 grow soft"><TypeIcon type={o.type} />{TYPES[o.type]}</span><span className={'tag ' + tone}>{label}</span></div><div className="cut soft">{o.lines.filter((l) => !l.cancelled).map((l) => `${l.qty} ${l.name}`).join(', ')}</div><div className="row"><span className="b grow">{rs(o.total)}</span>{o.status === 'paid' ? <span className="tag green">Paid</span> : <span className="tag amber">Not paid</span>}<span className="soft small">{mins(at - o.opened_at)}</span></div></button>;
 }
 
-export function OrderSheet({ o, close, show }: { o: Order; close: () => void; show: (id: string) => void }) {
+export function OrderSheet({ o, close, show, paying }: { o: Order; close: () => void; show: (id: string) => void; paying?: (o: Order | null) => void }) {
   const s = useStart(), [box, open] = useState<'pay' | 'move' | 'split' | 'join' | 'cancel' | 'discount' | 'guest' | 'note' | null>(null), shut = () => open(null), unpaid = o.status === 'open', live = o.lines.filter((l) => !l.cancelled);
   const edit = async (b: object) => { const r = await withApproval('discount', (approval) => post(`orders/${o.id}/edit`, { ...b, approval })); if (r) { putOrder(r.order); shut(); } };
   const serve = async (id: string) => putOrder((await post(`tickets/${id}`, { state: 'served' })).order);
-  if (box === 'pay') return <Pay order={o} close={shut} done={close} />;
-  return <Sheet wide title={`Order ${o.no}, ${place(o)}`} onClose={close} foot={unpaid ? <><button className="btn lg grow" onClick={() => openOrder(o)}><CirclePlus size={20} />Add dishes</button>{can('pay') ? <button className="btn lg main-btn grow" onClick={() => open('pay')}>Pay {rs(owing(o))}</button> : <PrintBill o={o} main />}</> : undefined}>
+  if (box === 'pay') return <Pay order={o} close={() => { paying?.(null); shut(); }} done={close} />;
+  return <Sheet wide title={`Order ${o.no}, ${place(o)}`} onClose={close} foot={unpaid ? <><button className="btn lg grow" onClick={() => openOrder(o)}><CirclePlus size={20} />Add dishes</button>{can('pay') ? <button className="btn lg main-btn grow" onClick={() => { paying?.(o); open('pay'); }}>Pay {rs(owing(o))}</button> : <PrintBill o={o} main />}</> : undefined}>
     <div className="row wrap soft"><span>Bill {o.number}</span><span>Taken by {o.opened_by} at {clock(o.opened_at)}</span>{!!o.guests && <span>{o.guests} guests</span>}{o.customer_name && <span>{o.customer_name}</span>}{o.customer_phone && <span>{showPhone(o.customer_phone)}</span>}</div>
     {o.address && <p>{o.address}</p>}{o.note && <span className="tag amber" style={{ whiteSpace: 'normal' }}>{o.note}</span>}
     {o.tickets.map((t) => { const mine = o.lines.filter((l) => l.ticket_id === t.id); if (!mine.length) return null; const [label, tone] = STATE[t.state]; return <div className="card flush" key={t.id}>

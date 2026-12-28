@@ -17,7 +17,7 @@ The owner can switch single permissions on or off for each person in Settings, S
 
 ## Put it online the first time
 
-You need Node 22.12 or newer and the restaurant's Cloudflare account. The free plan is enough to start.
+You need Node 22.12 or newer (Wrangler is fixed at 4.172.1 because later ones need Node 22.19) and the restaurant's Cloudflare account. The free plan is enough to start.
 
 ```
 npm install

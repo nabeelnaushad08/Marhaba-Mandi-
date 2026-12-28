@@ -44,9 +44,9 @@ export const Empty = ({ title, children }: { title: string; children?: ReactNode
 export const Pic = ({ src, name, small }: { src: string; name: string; small?: boolean }) => src ? <img className={'pic' + (small ? ' s' : '')} src={src} alt="" loading="lazy" /> : <span className={'pic none' + (small ? ' s' : '')} aria-hidden="true">{name.split(' ').map((w) => w[0]).slice(0, 2).join('').toUpperCase()}</span>;
 /** The number keys. Works with the keyboard too. */
 export function Pad({ press, dot }: { press: (k: string) => void; dot?: string }) {
-  const f = useRef(press); f.current = press;
-  useEffect(() => { const h = (e: KeyboardEvent) => { if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)) return; if (/^\d$/.test(e.key)) f.current(e.key); if (e.key === 'Backspace') f.current('<'); }; window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, []);
-  return <div className="pad">{['1', '2', '3', '4', '5', '6', '7', '8', '9', dot ?? '', '0', '<'].map((k, i) => k ? <button type="button" key={i} aria-label={k === '<' ? 'Delete' : k} onClick={() => press(k)}>{k === '<' ? <Delete size={24} /> : k}</button> : <span key={i} />)}</div>;
+  const f = useRef(press), el = useRef<HTMLDivElement>(null); f.current = press;
+  useEffect(() => { const h = (e: KeyboardEvent) => { if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement).tagName)) return; const top = [...document.querySelectorAll('.sheet')].at(-1); if (top && !top.contains(el.current)) return; if (/^\d$/.test(e.key)) f.current(e.key); if (e.key === 'Backspace') f.current('<'); }; window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, []);
+  return <div className="pad" ref={el}>{['1', '2', '3', '4', '5', '6', '7', '8', '9', dot ?? '', '0', '<'].map((k, i) => k ? <button type="button" key={i} aria-label={k === '<' ? 'Delete' : k} onClick={() => press(k)}>{k === '<' ? <Delete size={24} /> : k}</button> : <span key={i} />)}</div>;
 }
 export function Pin({ onPin, length = 4 }: { onPin: (pin: string) => Promise<unknown>; length?: number }) {
   const [v, set] = useState(''), [busy, wait] = useState(false), [bad, wrong] = useState('');
