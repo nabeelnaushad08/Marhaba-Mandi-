@@ -18,14 +18,15 @@ export async function load(env: AppEnv, where: string, ...b: unknown[]): Promise
   for (const { order_id, day, shift_id, ...x } of p.results) by.get(order_id)?.payments.push(x);
   return out;
 }
-const get = async (env: AppEnv, oid: string) => { const o = (await load(env, 'id = ?1', oid))[0]; if (!o) throw new HttpError(404, 'That order no longer exists'); return o; };
+export const get = async (env: AppEnv, oid: string) => { const o = (await load(env, 'id = ?1', oid))[0]; if (!o) throw new HttpError(404, 'That order no longer exists'); return o; };
 /** What the counter and the kitchen are busy with: unpaid orders, and paid ones still being cooked. */
 export const active = (env: AppEnv) => load(env, `status = 'open' OR id IN (SELECT order_id FROM tickets WHERE state <> 'served' AND at > ${Date.now() - 12 * 36e5})`);
 export const waiting = async (env: AppEnv) => (await one<{ n: number }>(env, 'SELECT count(*) n FROM print_jobs WHERE done = 0 AND at > ?', Date.now() - 6 * 36e5))!.n;
 
-async function shown(c: Ctx, oid: string): Promise<Order> {
+export async function shown(c: Ctx, oid: string): Promise<Order> {
   const [o, w] = await Promise.all([get(c.env, oid), waiting(c.env)]);
   tell(c, { t: 'order', order: o, waiting: w });
+  if (o.type === 'deliver' || o.web) tell(c, { t: 'trips' });
   return o;
 }
 const picks = (v: unknown): Pick[] => arr(v, 'Dishes', 100).map((p) => ({ id: id(p.id), item_id: id(p.item_id), portion_id: id(p.portion_id), options: arr(p.options ?? [], 'Choices', 30).map((x) => id(x)), qty: int(p.qty, 'Quantity', 1, 500), note: str(p.note, 'Note', 200), ...(p.own ? { own: { name: str(p.own.name, 'Name of the dish', 80, true), price: int(p.own.price, 'Price', 0, 1e9), station: id(p.own.station, 'Station') } } : {}) }));
@@ -91,8 +92,21 @@ const place = async (c: Ctx, v: any, type: OrderType) => {
   return { table_id: t ? tid : null, table_name: (t?.name as string) ?? '', guests: optInt(v.guests, 'Guests', 0, 500) ?? 0 };
 };
 
-export async function create(c: Ctx) {
-  const b = c.body, oid = id(b.id), again = await one(c.env, 'SELECT id FROM orders WHERE id = ?', oid);
+/** A delivery the staff wrote down, usually from a phone call. It is followed on the same board as online orders. */
+function phoneTrip(c: Ctx, oid: string, at: number, v: any) {
+  const lat = spot(v?.lat, 90), lng = spot(v?.lng, 180), pay = v?.pay === undefined ? null : oneOf(v.pay, ['cash', 'card', 'bank'] as const, 'Payment way');
+  return stmt(c.env, `INSERT INTO deliveries (id, source, type, token, code, state, pay, lat, lng, at, accepted_at) VALUES (?1,'phone','deliver',?2,?3,'accepted',coalesce(?4,'cash'),?5,?6,?7,?7)
+    ON CONFLICT (id) DO UPDATE SET pay = coalesce(?4, pay), lat = CASE WHEN ?8 THEN ?5 ELSE lat END, lng = CASE WHEN ?8 THEN ?6 ELSE lng END`, oid, random(16), code(), pay, lat, lng, at, v && 'lat' in v ? 1 : 0);
+}
+export const spot = (v: unknown, most: number) => (typeof v === 'number' && Math.abs(v) <= most ? Math.round(v * 1e6) / 1e6 : null);
+/** A few letters to say on the phone and to write on a bank transfer. */
+export const code = () => [...crypto.getRandomValues(new Uint8Array(5))].map((x) => 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'[x % 31]).join('');
+
+/** An order the customer made on the website, once the restaurant accepts it. Its price is the one the customer agreed to. */
+export interface Agreed { at: number; total: number; more: D1PreparedStatement[] }
+export const create = (c: Ctx) => make(c, c.body);
+export async function make(c: Ctx, b: Record<string, any>, web?: Agreed): Promise<{ order: Order; jobs: Job[] }> {
+  const oid = id(b.id), again = await one(c.env, 'SELECT id FROM orders WHERE id = ?', oid);
   // The same order sent twice (a slow connection, a second press) is one order.
   if (again) return { order: await get(c.env, oid), jobs: [] };
   const [s, m] = await Promise.all([settings(c.env), menu(c.env)]), offline = b.offline as { no: string; at: number } | undefined;
@@ -102,8 +116,8 @@ export async function create(c: Ctx) {
   const at = offline ? int(offline.at, 'Time', Date.now() - 7 * 864e5, Date.now() + 6e5) : Date.now(), day = today(s, at), who = await customer(c, b.customer), where = await place(c, b, type);
   const sent = send(c, s, m, oid, wanted, 1, { offline: !!offline }), fee = type === 'deliver' ? optInt(b.delivery_fee, 'Delivery fee') ?? s.sales.delivery_fee : 0;
   const net = totals(sent.lines, type, null, fee, rulesOf(s, m.offers), at), hand = offline ? { manual: b.manual ?? null, by: '' } : await byHand(c, s, b.manual, net.subtotal - net.offerTotal);
-  const t = await reckon(c, s, { id: oid, type, manual: hand.manual, delivery_fee: fee }, sent.lines, m.offers, at), expect = optInt(b.expect, 'Total');
-  if (offline && expect !== null && expect !== t.total) { t.rounding += expect - t.total; t.total = expect; } // The customer already paid this. The history says it differed.
+  const t = await reckon(c, s, { id: oid, type, manual: hand.manual, delivery_fee: fee }, sent.lines, m.offers, web?.at ?? at), expect = web ? web.total : optInt(b.expect, 'Total');
+  if ((offline || web) && expect !== null && expect !== t.total) { t.rounding += expect - t.total; t.total = expect; } // The customer already paid this. The history says it differed.
   else if (expect !== null && expect !== t.total) throw new HttpError(409, `The total is now ${rs(t.total)}. A price or an offer changed. Look at the bill again.`, 'total');
   const list: D1PreparedStatement[] = [...who.list], no = offline ? str(offline.no, 'Number', 12, true) : null;
   if (no && !/^[A-Z0-9]{2}-\d{1,4}$/.test(no)) throw new HttpError(400, 'Number is not valid');
@@ -112,6 +126,8 @@ export async function create(c: Ctx) {
   const rest = [...sent.list];
   if (hand.manual) rest.push(audit(c, 'Discount by hand', `${rs(t.manual)}${hand.by ? `, allowed by ${hand.by}` : ''}`, oid));
   if (offline && t.rounding) rest.push(audit(c, 'Bill made without internet', `${no}: the total differed by ${rs(t.rounding)}`, oid));
+  if (web) rest.push(stmt(c.env, 'UPDATE orders SET web = 1 WHERE id = ?', oid), ...web.more);
+  else if (type === 'deliver') rest.push(phoneTrip(c, oid, at, b.trip));
   if (b.pay) rest.push(...(await payment(c, s, { id: oid, total: t.total, paid: 0, number: '' }, b.pay, at, !!offline)));
   const marks = vals.map(() => '?').join(',');
   if (no) await save(c.env, [...list, stmt(c.env, `INSERT INTO orders (no, number, ${cols}) VALUES (?,?,${marks})`, no, offlineNumber(s.sales.prefix, day, no), ...vals), ...rest]);
@@ -149,7 +165,7 @@ export async function edit(c: Ctx) {
   const fee = type !== 'deliver' ? 0 : b.delivery_fee === undefined ? (o.type === 'deliver' ? o.delivery_fee : s.sales.delivery_fee) : int(b.delivery_fee, 'Delivery fee');
   const hand = b.manual === undefined ? { manual: o.manual, by: '' } : await byHand(c, s, b.manual, o.subtotal - o.offer_total), reason = b.manual === undefined ? o.manual_reason : str(b.manual_reason, 'Reason', 100);
   const t = await reckon(c, s, { ...o, type, manual: hand.manual, delivery_fee: fee }, o.lines, m.offers);
-  const list = [...who.list, ...update(c.env, o, t, ', type = ?, table_id = ?, table_name = ?, guests = ?, customer_id = ?, customer_name = ?, customer_phone = ?, address = ?, note = ?, delivery_fee = ?, manual = ?, manual_reason = ?', type, where.table_id, where.table_name, where.guests, who.id, who.name, who.phone, who.address, b.note === undefined ? o.note : str(b.note, 'Note', 300), fee, JSON.stringify(hand.manual), hand.manual ? reason : '')];
+  const list = [...who.list, ...(type === 'deliver' ? [phoneTrip(c, o.id, Date.now(), b.trip)] : [stmt(c.env, `DELETE FROM deliveries WHERE id = ? AND source = 'phone' AND state = 'accepted' AND money <> 'rider' AND NOT EXISTS (SELECT 1 FROM slips WHERE delivery_id = deliveries.id)`, o.id)]), ...update(c.env, o, t, ', type = ?, table_id = ?, table_name = ?, guests = ?, customer_id = ?, customer_name = ?, customer_phone = ?, address = ?, note = ?, delivery_fee = ?, manual = ?, manual_reason = ?', type, where.table_id, where.table_name, where.guests, who.id, who.name, who.phone, who.address, b.note === undefined ? o.note : str(b.note, 'Note', 300), fee, JSON.stringify(hand.manual), hand.manual ? reason : '')];
   if (b.manual !== undefined) list.push(audit(c, hand.manual ? 'Discount by hand' : 'Discount taken off', `${o.number}: ${rs(t.manual)}${reason ? `, ${reason}` : ''}${hand.by ? `, allowed by ${hand.by}` : ''}`, o.id));
   await save(c.env, list);
   return { order: await shown(c, o.id) };
@@ -188,16 +204,17 @@ export async function cancelLines(c: Ctx) {
 }
 
 type Due = { id: string; total: number; paid: number; number: string };
-async function payment(c: Ctx, s: Settings, o: Due, v: any, at = Date.now(), offline = false): Promise<D1PreparedStatement[]> {
-  if (!can(c, 'pay')) throw new HttpError(403, 'You are not allowed to take payments');
-  const rows = arr(v, 'Payments', 10).map((p) => ({ id: id(p.id), method: id(p.method, 'Payment way'), amount: int(p.amount, 'Amount', 0), given: int(p.given ?? 0, 'Amount given') }));
+/** `rider`: a rider writes down a card payment at the door. */
+export async function payment(c: Ctx, s: Settings, o: Due, v: any, at = Date.now(), offline = false, rider = false): Promise<D1PreparedStatement[]> {
+  if (!can(c, 'pay') && !rider) throw new HttpError(403, 'You are not allowed to take payments');
+  const rows = arr(v, 'Payments', 10).map((p) => ({ id: id(p.id), method: id(p.method, 'Payment way'), amount: int(p.amount, 'Amount', 0), given: int(p.given ?? 0, 'Amount given'), ref: str(p.ref, 'Slip number', 40) }));
   if (rows.some((r) => !s.sales.methods.some((m) => m.id === r.method && (m.on || offline)) && r.amount)) throw new HttpError(400, 'That way of paying is switched off');
   const sum = rows.reduce((n, r) => n + r.amount, 0), due = o.total - o.paid;
   if (sum > due) throw new HttpError(409, `Only ${rs(due)} is left to pay on this bill`, 'total');
   if (!sum && due) throw new HttpError(400, 'Enter an amount');
   const shift = await one(c.env, 'SELECT id FROM shifts WHERE closed_at IS NULL');
   if (!shift && !offline && rows.some((r) => r.method === 'cash' && r.amount)) throw new HttpError(409, 'Open the cash drawer first', 'till');
-  const day = today(s, at), list = rows.filter((r) => r.amount).map((r) => stmt(c.env, 'INSERT INTO payments (id, order_id, day, shift_id, at, method, amount, given, by_name) VALUES (?,?,?,?,?,?,?,?,?)', r.id, o.id, day, shift?.id ?? null, at, r.method, r.amount, Math.max(r.given, r.amount), c.user.name));
+  const day = today(s, at), list = rows.filter((r) => r.amount).map((r) => stmt(c.env, 'INSERT INTO payments (id, order_id, day, shift_id, at, method, amount, given, by_name, ref) VALUES (?,?,?,?,?,?,?,?,?,?)', r.id, o.id, day, shift?.id ?? null, at, r.method, r.amount, Math.max(r.given, r.amount), c.user.name, r.ref));
   list.push(stmt(c.env, `UPDATE orders SET paid = paid + ?1, rev = rev + 1, status = CASE WHEN ?2 THEN 'paid' ELSE status END, closed_at = CASE WHEN ?2 THEN coalesce(closed_at, ?3) ELSE closed_at END, closed_by = CASE WHEN ?2 THEN ?4 ELSE '' END WHERE id = ?5`, sum, sum === due ? 1 : 0, at, c.user.name, o.id));
   return list;
 }
@@ -217,7 +234,7 @@ export async function pay(c: Ctx) {
   return { order: now };
 }
 /** Things that follow by themselves once a bill is paid. */
-function after(c: Ctx, s: Settings, o: Order) {
+export function after(c: Ctx, s: Settings, o: Order) {
   if (o.status !== 'paid') return;
   tell(c, { t: 'till' });
   if (s.messages.auto_receipt && o.customer_phone && !o.fixed) c.later(sendReceipt(c.env, s, o, c.url.origin).catch((e) => console.error('Request failed receipt message', String(e))));
@@ -276,7 +293,7 @@ export async function changePayments(c: Ctx) {
   for (const r of rows) {
     if (r.method === 'cash') move(r.shift, r.amount);
     if (!r.was) list.push(stmt(c.env, 'INSERT INTO payments (id, order_id, day, shift_id, at, method, amount, given, by_name) VALUES (?,?,?,?,?,?,?,?,?)', r.id, o.id, first.day, r.shift, first.at, r.method, r.amount, r.amount, c.user.name));
-    else if (r.was.method !== r.method || r.was.amount !== r.amount) list.push(stmt(c.env, 'UPDATE payments SET method = ?, amount = ?, given = ?, shift_id = ? WHERE id = ?', r.method, r.amount, Math.max(0, r.amount), r.shift, r.id));
+    else if (r.was.method !== r.method || r.was.amount !== r.amount) list.push(stmt(c.env, `UPDATE payments SET method = ?, amount = ?, given = ?, shift_id = ?, checked_at = NULL, checked_by = '' WHERE id = ?`, r.method, r.amount, Math.max(0, r.amount), r.shift, r.id));
   }
   if (!list.length) return { order: o };
   for (const [shift, n] of shifts) if (n) list.push(stmt(c.env, 'UPDATE shifts SET expected = expected + ? WHERE id = ? AND closed_at IS NOT NULL', n, shift));

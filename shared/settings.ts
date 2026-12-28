@@ -1,5 +1,6 @@
 // Everything the owner can change under Settings, with what a new restaurant starts with.
 import type { Charge, Numbers } from './calc';
+import { ONLINE, type Online } from './online';
 
 export interface Shop { name: string; name2: string; line: string; address: string; phone: string; web: string; tax_no: string; /** A picture added by the owner. Empty: the Marhaba Mandi logo that comes with the system. */ logo: string; colour: string }
 export interface Receipt { greeting: string; /** Closing lines. A different one is printed on each bill, in turn. */ wishes: string[]; invite: string; qr: string; qr_label: string; show_cashier: boolean; font: 'normal' | 'large' }
@@ -7,7 +8,7 @@ export interface Method { id: string; name: string; on: boolean }
 export interface Sales { prefix: string; numbers: Numbers; /** Hour the business day starts. */ start_hour: number; round: number; charges: Charge[]; methods: Method[]; delivery_fee: number; notes: string[]; reasons: string[]; /** Most a cashier can take off without a manager, in hundredths of a percent. */ free_discount: number }
 export interface Kitchen { stations: { id: string; name: string }[]; /** The name printed on top of each copy. */ ticket_copies: string[]; receipt_copies: string[]; print_tickets: boolean; /** Off: the kitchen works from paper only, so nobody has to mark dishes as ready. */ use_screen: boolean; late_minutes: number }
 export interface Messages { receipt_text: string; auto_receipt: boolean }
-export interface Settings { shop: Shop; receipt: Receipt; sales: Sales; kitchen: Kitchen; messages: Messages }
+export interface Settings { shop: Shop; receipt: Receipt; sales: Sales; kitchen: Kitchen; messages: Messages; online: Online }
 
 /** The logo that comes with the system, made by scripts/logo.mjs: whole, the dome without the name, and solid black for thermal printers. */
 export const LOGO = { full: '/logo.webp', symbol: '/symbol.webp', print: '/logo-print.png' };
@@ -39,6 +40,7 @@ export const DEFAULTS: Settings = {
   },
   kitchen: { stations: [{ id: 'kitchen', name: 'Kitchen' }, { id: 'bar', name: 'Juice bar' }], ticket_copies: ['Kitchen'], receipt_copies: ['Customer', 'Cashier'], print_tickets: true, use_screen: true, late_minutes: 20 },
   messages: { receipt_text: 'Marhaba {name}! Thank you for dining at {shop}. Your bill {bill} is {total}. See it here: {link}', auto_receipt: false },
+  online: ONLINE,
 };
 export function withDefaults(s: Partial<Settings> | null): Settings {
   const out: any = structuredClone(DEFAULTS);

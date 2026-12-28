@@ -59,6 +59,7 @@ export const setting = async <T>(env: AppEnv, key: string): Promise<T | null> =>
 export const keep = (env: AppEnv, key: string, value: unknown) => stmt(env, 'INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', key, JSON.stringify(value));
 export const settings = async (env: AppEnv): Promise<Settings> => withDefaults(await setting(env, 'main'));
 export const rulesOf = (s: Settings, offers: Offer[]): Rules => ({ offers, charges: s.sales.charges, round: s.sales.round, startHour: s.sales.start_hour });
+export const paused = async (env: AppEnv) => (await setting<number>(env, '_paused')) ?? 0;
 export const today = (s: Settings, at = Date.now()) => dayOf(at, s.sales.start_hour);
 
 export interface Menu { categories: Category[]; items: Item[]; groups: Group[]; offers: Offer[] }
@@ -82,6 +83,8 @@ export function sameText(a: string, b: string) {
 }
 
 /** Tells every open screen that something changed. */
-export type News = { t: 'order'; order: unknown; waiting: number } | { t: 'jobs' } | { t: 'start' } | { t: 'till' };
-export const floor = (env: AppEnv) => env.FLOOR.get(env.FLOOR.idFromName('floor')) as unknown as { fetch: (u: string, i: RequestInit) => Promise<Response>; tell: (m: string) => Promise<void>; drop: (user: string) => Promise<void> };
-export const tell = (c: { env: AppEnv; later: Ctx['later'] }, n: News) => c.later(floor(c.env).tell(JSON.stringify(n)).catch((e) => console.error('Request failed floor', e)));
+export type News = { t: 'order'; order: unknown; waiting: number } | { t: 'jobs' } | { t: 'start' } | { t: 'till' } | { t: 'trips' };
+/** Riders hear only that something changed. They never get other people's orders. */
+export const seesOrders = (u: User) => (['order', 'pay', 'kitchen', 'reports', 'online'] as Perm[]).some((p) => u.perms.includes(p));
+export const floor = (env: AppEnv) => env.FLOOR.get(env.FLOOR.idFromName('floor')) as unknown as { fetch: (u: string, i: RequestInit) => Promise<Response>; tell: (m: string, little: boolean) => Promise<void>; drop: (user: string) => Promise<void> };
+export const tell = (c: { env: AppEnv; later: Ctx['later'] }, n: News) => c.later(floor(c.env).tell(JSON.stringify(n), n.t === 'trips' || n.t === 'start').catch((e) => console.error('Request failed floor', e)));

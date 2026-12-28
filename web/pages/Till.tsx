@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, Lock, LockOpen, Printer } from 'lucide-react';
 import { rs } from '../../shared/calc';
 import { get, post, uid } from '../api';
-import { oops, refresh, useStart } from '../store';
+import { go, oops, refresh, use, useStart } from '../store';
 import { openDrawer, printOps } from '../print/printers';
 import { clock, tillReport, when } from '../print/docs';
 import { Act, Empty, Money, Sheet, Text } from '../ui';
@@ -13,9 +13,10 @@ export default function Till() {
   const s = useStart(), [d, set] = useState<any>(null), [box, open] = useState<'open' | 'in' | 'out' | 'close' | null>(null), [old, show] = useState<any>(null);
   const load = () => get('till').then(set, oops);
   useEffect(() => { void load(); window.addEventListener('till', load); return () => window.removeEventListener('till', load); }, []);
-  const n = d?.now, name = (m: string) => s.settings.sales.methods.find((x) => x.id === m)?.name ?? m, shut = () => { open(null); void load(); };
+  const out = use((x) => x.web?.trips.reduce((k, t) => k + (t.money === 'rider' ? t.cash : 0), 0) ?? 0), n = d?.now, name = (m: string) => s.settings.sales.methods.find((x) => x.id === m)?.name ?? m, shut = () => { open(null); void load(); };
   return <div className="page"><div className="inner" style={{ maxWidth: 860 }}>
     <div className="head"><h1 className="grow">Cash drawer</h1>{n && <><Act run={openDrawer}><LockOpen size={18} />Pop it open</Act><Act run={() => printOps(tillReport(n, s.settings))}><Printer size={18} />Print so far</Act></>}</div>
+    {!!out && <div className="strip" style={{ borderRadius: 12 }}>Riders still have {rs(out)} in cash. <button onClick={() => go('/online')}>Take it in</button></div>}
     {d && !n && <div className="card"><Empty title="The drawer is closed">Count the cash in it and open it before the first sale.<button className="btn main-btn lg" onClick={() => open('open')}>Open the drawer</button></Empty></div>}
     {n && <><div className="figures" style={{ gridTemplateColumns: '1.4fr 1fr 1fr' }}><div className="figure first"><span className="soft">Cash that should be there</span><b>{rs(n.expected)}</b><span className="soft small">Opened by {n.opened_by} at {clock(n.opened_at)}</span></div><div className="figure"><span className="soft">At the start</span><b>{rs(n.float)}</b></div><div className="figure"><span className="soft">Cash sales</span><b>{rs(n.cash)}</b></div></div>
       <div className="row wrap"><button className="btn" onClick={() => open('in')}><ArrowDownToLine size={18} />Put cash in</button><button className="btn" onClick={() => open('out')}><ArrowUpFromLine size={18} />Take cash out</button><button className="btn main-btn end" onClick={() => open('close')}><Lock size={18} />Count and close</button></div>

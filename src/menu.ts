@@ -2,6 +2,7 @@ import { type Ctx, HttpError, all, arr, audit, can, date, flag, id, int, keep, o
 import { TYPES, billNumber, type OrderType, type Portion } from '../shared/calc';
 import { COLOURS, type Settings, withDefaults } from '../shared/settings';
 import { numbersFrom, startAt } from './numbers';
+import { spot } from './orders';
 
 const done = (c: Ctx) => { tell(c, { t: 'start' }); return { ok: true }; };
 const types = (v: unknown) => arr(v, 'Kind of order', 3).map((x) => oneOf(x, Object.keys(TYPES) as OrderType[], 'Kind of order'));
@@ -88,6 +89,23 @@ export async function saveTables(c: Ctx) {
   return done(c);
 }
 
+function onlineFrom(x: Settings['online'], s: Settings): Settings['online'] {
+  const a = x.account ?? ({} as any), lat = spot(x.lat, 90), lng = spot(x.lng, 180), S = str;
+  const o: Settings['online'] = {
+    on: !!x.on, deliver: !!x.deliver, collect: !!x.collect, from: int(x.from, 'Opening time', 0, 1440), to: int(x.to, 'Closing time', 0, 1440), closed: arr(x.closed, 'Days', 7).map((d) => int(d, 'Day', 0, 6)), lat, lng: lat === null ? null : lng,
+    fees: arr(x.fees, 'Delivery fees', 10).map((f) => ({ km: typeof f.km === 'number' && f.km > 0 && f.km <= 200 ? Math.round(f.km * 10) / 10 : int(null, 'Distance'), fee: int(f.fee, 'Delivery fee', 0, 1e7) })).sort((p, q) => p.km - q.km),
+    min: int(x.min, 'Smallest order', 0, 1e9), minutes: int(x.minutes, 'Minutes', 5, 240), cash: !!x.cash, cash_max: int(x.cash_max, 'Largest cash order', 0, 1e9), card: !!x.card, bank: !!x.bank,
+    account: { bank: S(a.bank, 'Bank', 60), branch: S(a.branch, 'Branch', 60), name: S(a.name, 'Account name', 80), number: S(a.number, 'Account number', 40) }, hide: arr(x.hide, 'Dishes', 60).map((h) => id(h)), riders_take: !!x.riders_take,
+  };
+  if (!o.on) return o;
+  if (!o.deliver && !o.collect) throw new HttpError(400, 'Choose delivery, collecting, or both');
+  if (o.deliver && o.lat === null) throw new HttpError(400, 'Put the restaurant on the map first, so distances can be worked out');
+  if (o.deliver && !o.fees.length) throw new HttpError(400, 'Add a delivery fee');
+  if (!o.cash && !o.card && !o.bank) throw new HttpError(400, 'Choose at least one way to pay');
+  if (o.bank && (!o.account.bank || !o.account.name || !o.account.number)) throw new HttpError(400, 'Fill in the bank account, or switch bank transfer off');
+  if (!s.shop.phone) throw new HttpError(400, 'Add the phone number of the restaurant first, under Restaurant and logo. Customers need it when something is not clear.');
+  return o;
+}
 export async function saveSettings(c: Ctx) {
   const now = withDefaults(await setting<Settings>(c.env, 'main')), b = c.body as Partial<Settings>, S = str;
   if (b.shop) {
@@ -116,6 +134,7 @@ export async function saveSettings(c: Ctx) {
     if (!now.kitchen.ticket_copies.length || !now.kitchen.receipt_copies.length) throw new HttpError(400, 'Keep at least one copy');
   }
   if (b.messages) { if (!can(c, 'messages')) throw new HttpError(403, 'You are not allowed to do this'); now.messages = { receipt_text: S(b.messages.receipt_text, 'Message', 600, true), auto_receipt: !!b.messages.auto_receipt }; }
+  if (b.online) now.online = onlineFrom(b.online, now);
   const next = optInt((c.body as any).next_number, 'Next bill number', 1, 9_999_999), list = next === null ? [] : [await startAt(c.env, now, next)];
   await save(c.env, [keep(c.env, 'main', now), ...list, audit(c, 'Changed settings', Object.keys(b).filter((k) => k !== 'next_number').join(', ') + (next === null ? '' : `, next bill ${billNumber(now.sales.prefix, now.sales.numbers, today(now), next)}`))]);
   return done(c);

@@ -9,11 +9,21 @@ The menu that comes with it is a sample. Its prices are examples, and its photos
 | Login | Sees |
 | --- | --- |
 | Owner, manager | Everything: reports, menu, offers, staff, settings, and all orders live |
-| Cashier | New order, tables, bills, cash drawer, bookings, customers |
+| Cashier | New order, tables, online orders and deliveries, bills, cash drawer, bookings, customers |
+| Rider | Only the deliveries to bring, on their own phone |
 | Waiter | Tables, new order, bookings. Tickets and bills print at the counter |
 | Kitchen | The kitchen screen |
 
 The owner can switch single permissions on or off for each person in Settings, Staff and devices.
+
+## Online orders and delivery
+
+- Customers order at `/order` and follow their order at a private link, `/t/...`. It opens only after Settings, Online orders and delivery is filled in: the place on the map, fees by distance, ways to pay and the bank account.
+- Every online order waits until someone at the counter accepts it. Phone orders for delivery are on the same board.
+- Payment is cash, the bank's own card machine (only the slip number is kept) or a bank transfer with a slip. Someone confirms each one, and the system keeps who and when. Payment check compares each day with the card machine and the bank.
+- Riders sign in on their phone. Their place is shared only while they are on the way and the page is on the screen. A web page cannot do that behind another app.
+- Slips and map places are deleted after 60 days, a rider's place after an hour.
+- Maps come from OpenStreetMap, directions from Google Maps.
 
 ## Put it online the first time
 
@@ -71,7 +81,7 @@ npm run test:ui      # the screens in Chrome, with a pretend printer
 
 ## Logo
 
-The logo files in `web/public` (sign-in page, side bar, bills, icons, link preview) are all made from one picture: `node scripts/logo.mjs "logo with a see-through background.png"`. After changing them, raise the `shell-2` number in `web/public/sw.js` so devices fetch the new ones. The link preview uses the full web address in `web/index.html`. The owner can use another logo in Settings, Restaurant and logo.
+The logo files in `web/public` (sign-in page, side bar, bills, icons, link preview) are all made from one picture: `node scripts/logo.mjs "logo with a see-through background.png"`. After changing them, raise the number after `shell-` in `web/public/sw.js` so devices fetch the new ones. The link preview uses the full web address in `web/index.html`. The owner can use another logo in Settings, Restaurant and logo.
 
 ## Correcting bills
 

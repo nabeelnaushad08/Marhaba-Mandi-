@@ -5,7 +5,7 @@ import type { Settings } from './settings';
 export interface Table { id: string; name: string; area: string; seats: number; sort: number; active: number }
 /** One send to one kitchen station. */
 export interface Ticket { id: string; seq: number; station: string; state: 'new' | 'cooking' | 'ready' | 'served'; at: number; ready_at: number | null; by_name: string }
-export interface Payment { id: string; at: number; method: string; amount: number; given: number; by_name: string; reason: string }
+export interface Payment { id: string; at: number; method: string; amount: number; given: number; by_name: string; reason: string; /** The number on the card slip or bank transfer. */ ref: string; /** Seen on the bank's or card machine's list. */ checked_at: number | null; checked_by: string }
 export interface Order {
   id: string; day: string; no: string; number: string; type: OrderType; table_id: string | null; table_name: string; guests: number;
   customer_id: string | null; customer_name: string; customer_phone: string; address: string; note: string;
@@ -13,7 +13,7 @@ export interface Order {
   subtotal: number; offers: Applied[]; offer_total: number; manual: Manual | null; manual_reason: string; manual_total: number;
   charges: (Applied & { tax: boolean })[]; delivery_fee: number; rounding: number; total: number; paid: number; refunded: number;
   opened_by: string; opened_by_id: string; opened_at: number; bill_at: number | null; closed_at: number | null; closed_by: string; cancel_reason: string;
-  /** How many times it was opened again after it was closed, its total before that, and money given back that is not owed again. */ fixed: number; was: number | null; let_go: number;
+  /** How many times it was opened again after it was closed, its total before that, and money given back that is not owed again. */ fixed: number; was: number | null; let_go: number; /** 1: ordered by the customer on the website. */ web: number;
   lines: Line[]; tickets: Ticket[]; payments: Payment[];
 }
 export type JobKind = 'ticket' | 'cancel' | 'bill' | 'receipt';
@@ -22,7 +22,7 @@ export interface Shift { id: string; opened_at: number; opened_by: string; float
 export interface Customer { id: string; name: string; phone: string; address: string; note: string; birthday: string; offers_ok: number; visits: number; spent: number; last_at: number | null; groups: string[] }
 export interface CustomerGroup { id: string; name: string }
 export interface Reservation { id: string; name: string; phone: string; at: number; guests: number; table_id: string | null; note: string; status: 'booked' | 'arrived' | 'cancelled' }
-export interface Staff { id: string; name: string; username: string; role: Role; own: Record<string, number>; active: number; has_pin: number; has_password: number }
+export interface Staff { id: string; name: string; username: string; role: Role; own: Record<string, number>; active: number; phone: string; has_pin: number; has_password: number }
 
 /** Everything a screen needs to start, kept on the device so it opens without internet. */
 export interface Start {

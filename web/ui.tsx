@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Delete, Minus, Plus, X } from 'lucide-react';
 import { type Perm } from '../shared/access';
 import { Refused, get, pinKey } from './api';
-import { now, oops } from './store';
+import { now, oops, set as put, use } from './store';
 
 export function Sheet({ title, onClose, children, foot, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
@@ -91,8 +91,9 @@ export const useNow = (every = 15000) => { const [t, set] = useState(Date.now())
 export const mins = (ms: number) => { const m = Math.max(0, Math.floor(ms / 60000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 export const me = () => now().start!.user;
 /** For things that cannot be undone: the first press asks, the second one does it. */
-export function Sure({ run, children, ask, className = '' }: { run: () => unknown; children: ReactNode; ask: string; className?: string }) {
+export function Sure({ run, children, ask, yes = 'Yes, remove', className = '' }: { run: () => unknown; children: ReactNode; ask: string; yes?: string; className?: string }) {
   const [on, set] = useState(false);
   if (!on) return <button type="button" className={'btn danger ' + className} onClick={() => set(true)}>{children}</button>;
-  return <div className="row wrap" style={{ background: 'var(--red-tint)', borderRadius: 12, padding: '10px 12px' }}><span className="grow" style={{ minWidth: 160 }}>{ask}</span><button type="button" className="btn sm" onClick={() => set(false)}>No, keep it</button><Act className="sm danger-fill" run={run}>Yes, remove</Act></div>;
+  return <div className="row wrap" style={{ background: 'var(--red-tint)', borderRadius: 12, padding: '10px 12px' }}><span className="grow" style={{ minWidth: 160 }}>{ask}</span><button type="button" className="btn sm" onClick={() => set(false)}>No, keep it</button><Act className="sm danger-fill" run={run}>{yes}</Act></div>;
 }
+export function Toasts() { const t = use((s) => s.toasts); return <div className="toasts" aria-live="assertive">{t.map((x) => <div key={x.id} className={'toast' + (x.bad ? ' bad' : '')} role="status">{x.text}{x.act && <button onClick={() => { x.act!.run(); put({ toasts: now().toasts.filter((y) => y.id !== x.id) }); }}>{x.act.label}</button>}</div>)}</div>; }

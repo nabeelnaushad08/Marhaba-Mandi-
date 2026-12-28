@@ -18,6 +18,19 @@ export const put = <T = any>(p: string, b: unknown) => api<T>('PUT', p, b);
 export const del = <T = any>(p: string) => api<T>('DELETE', p, {});
 export const uid = () => crypto.randomUUID();
 
+/** Makes a photo of a bank slip small enough to send, but still easy to read. PDFs go as they are. */
+export async function slipFile(file: File): Promise<Blob> {
+  if (file.type === 'application/pdf') { if (file.size > 1_250_000) throw new Error('This PDF is too large. Send a screenshot of it instead.'); return file; }
+  const img = await createImageBitmap(file).catch(() => { throw new Error('This file is not a picture or a PDF'); }), k = Math.min(1, 1600 / Math.max(img.width, img.height)), cv = document.createElement('canvas');
+  cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k); const x = cv.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, cv.width, cv.height); x.drawImage(img, 0, 0, cv.width, cv.height);
+  const b = await new Promise<Blob | null>((ok) => cv.toBlob(ok, 'image/jpeg', 0.8)); if (!b) throw new Error('This picture could not be read'); return b;
+}
+/** Sends a file, to the counter's side or the customer's. */
+export async function sendFile<T = any>(address: string, file: Blob): Promise<T> {
+  const r = await fetch(address, { method: 'POST', headers: { 'content-type': file.type }, body: file }).catch(() => { throw new Offline(); }), d = await r.json().catch(() => null);
+  if (!d) throw new Offline(); if (!r.ok) throw new Refused(d.error, r.status, d.code ?? ''); return d;
+}
+
 async function stretch(text: string, salt: string, rounds: number) {
   const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(text), 'PBKDF2', false, ['deriveBits']);
   return [...new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: rounds }, k, 256))].map((x) => x.toString(16).padStart(2, '0')).join('');

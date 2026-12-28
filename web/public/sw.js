@@ -1,10 +1,10 @@
 // Keeps the program and the dish pictures on the device, so the till opens and sells without internet.
-const SHELL = 'shell-2', PICS = 'pics-1';
+const SHELL = 'shell-3', PICS = 'pics-1';
 self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches.open(SHELL).then((c) => c.addAll(['/', '/logo.webp', '/symbol.webp', '/logo-print.png'].map((x) => new Request(x, { cache: 'reload' }))))); });
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== SHELL && x !== PICS).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/') || u.pathname.startsWith('/hook/') || u.pathname.startsWith('/r/')) return;
+  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/') || u.pathname.startsWith('/hook/') || u.pathname.startsWith('/r/') || u.pathname.startsWith('/shop/') || /^\/(order|t)(\/|$)/.test(u.pathname)) return;
   if (e.request.mode === 'navigate') {
     // The newest page first. The last good one when there is no internet, or when it takes too long.
     e.respondWith((async () => {

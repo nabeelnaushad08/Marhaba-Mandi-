@@ -3,6 +3,7 @@
 // The browser stretches both (PBKDF2) and sends only the result, "key". The server salts and hashes that again.
 import { type AppEnv, type Ctx, HttpError, all, audit, floor, id, one, oneOf, random, sameText, save, settings, sha256, stmt, str } from './lib';
 import { PERMS, type Perm, ROLES, type Role, type User, permsFor } from '../shared/access';
+import { phone } from '../shared/calc';
 import { starter } from './starter';
 
 const SESSION = '__Host-mm', DEVICE = '__Host-mmdev';
@@ -119,7 +120,7 @@ export async function pair(env: AppEnv, req: Request, body: any): Promise<Respon
   return Response.json({ ok: true }, { headers: { 'set-cookie': await trust(env, p.name, p.added_by) } });
 }
 
-export const staff = async (c: Ctx) => (await all(c.env, 'SELECT * FROM users ORDER BY active DESC, name')).map((u) => ({ id: u.id, name: u.name, username: u.username ?? '', role: u.role, own: JSON.parse(u.own), active: u.active, has_pin: u.pin_hash ? 1 : 0, has_password: u.hash ? 1 : 0 }));
+export const staff = async (c: Ctx) => (await all(c.env, 'SELECT * FROM users ORDER BY active DESC, name')).map((u) => ({ id: u.id, name: u.name, username: u.username ?? '', phone: u.phone, role: u.role, own: JSON.parse(u.own), active: u.active, has_pin: u.pin_hash ? 1 : 0, has_password: u.hash ? 1 : 0 }));
 export async function saveStaff(c: Ctx) {
   strongOnly(c);
   const uid = id(c.params[0]), b = c.body, old = await one(c.env, 'SELECT * FROM users WHERE id = ?', uid);
@@ -131,6 +132,7 @@ export async function saveStaff(c: Ctx) {
     stmt(c.env, `INSERT INTO users (id, name, username, role, own, active) VALUES (?1,?2,?3,?4,?5,?6) ON CONFLICT (id) DO UPDATE SET name = ?2, username = ?3, role = ?4, own = ?5, active = ?6`, uid, name, b.username ? username(b.username) : old?.username ?? null, role, JSON.stringify(own), active),
     audit(c, old ? 'Changed staff' : 'Added staff', `${name}, ${ROLES[role].name}${active ? '' : ', switched off'}`),
   ];
+  if (b.phone !== undefined) { const p = str(b.phone, 'Phone', 30); if (p && !phone(p)) throw new HttpError(400, 'That phone number is not complete'); list.push(stmt(c.env, 'UPDATE users SET phone = ? WHERE id = ?', phone(p), uid)); }
   if (b.pin_key) list.push(stmt(c.env, 'UPDATE users SET pin_salt = ?, pin_hash = ? WHERE id = ?', ...(await secret(key(b.pin_key))), uid));
   if (b.key) { if (!b.username && !old?.username) throw new HttpError(400, 'A password needs a username too'); list.push(stmt(c.env, 'UPDATE users SET salt = ?, hash = ? WHERE id = ?', ...(await secret(key(b.key))), uid)); }
   if (!old && !b.pin_key && !b.key) throw new HttpError(400, 'Give this person a PIN or a password');

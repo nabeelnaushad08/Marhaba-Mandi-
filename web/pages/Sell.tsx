@@ -1,7 +1,9 @@
 // The selling screen: dishes with pictures on the left, the bill on the right.
 import { useMemo, useState } from 'react';
-import { Armchair, Bike, ChevronDown, ChefHat, Pause, Percent, Play, Plus, Search, ShoppingBag, StickyNote, Trash2, UserRound, Utensils, X } from 'lucide-react';
+import { Armchair, Bike, MapPin, ChevronDown, ChefHat, Pause, Percent, Play, Plus, Search, ShoppingBag, StickyNote, Trash2, UserRound, Utensils, X } from 'lucide-react';
 import { type Group, type Item, type OrderType, type Totals, TYPES, pct, rs, showPhone } from '../../shared/calc';
+import { PAY, type PayWay, distance, feeFor } from '../../shared/online';
+import { PinSheet } from '../Map';
 import type { Order } from '../../shared/types';
 import { Refused, get, post } from '../api';
 import { type Draft, type DraftPick, addPick, can, draftNow, fresh, go, heldNow, hold, orderBody, pickKey, putOrder, reckon, refresh, setDraft, takeBack, toast, use, useDraft, useStart } from '../store';
@@ -124,15 +126,18 @@ export function Tables({ value, pick, close, guests, title = 'Choose a table' }:
     {areas.map((a) => <div className="col" key={a}><h3>{a}</h3><div className="portions">{s.tables.filter((t) => t.area === a).map((t) => { const busy = s.orders.filter((o) => o.status === 'open' && o.table_id === t.id).length; return <button key={t.id} className={'opt' + (t.id === value ? ' on' : '')} onClick={() => pick(t.id, n)}><b>{t.name}</b><span className="soft small">{busy ? <span className="tag amber">In use</span> : `${t.seats} seats`}</span></button>; })}</div></div>)}
   </Sheet>;
 }
-type Person = Pick<Draft, 'name' | 'phone' | 'address' | 'offers_ok' | 'delivery_fee'>;
+type Person = Pick<Draft, 'name' | 'phone' | 'address' | 'offers_ok' | 'delivery_fee'> & Partial<Pick<Draft, 'pay_plan' | 'lat' | 'lng'>>;
 export function Guest({ type, value, save, close, fixedFee }: { type: OrderType; value: Person; /** The bill is closed, so its fee stays. */ fixedFee?: boolean; save: (x: Person) => void; close: () => void }) {
-  const s = useStart(), [f, set] = useState<Person>({ name: value.name, phone: value.phone, address: value.address, offers_ok: value.offers_ok, delivery_fee: value.delivery_fee }), [found, setFound] = useState<any[]>([]);
+  const s = useStart(), [f, set] = useState<Person>({ name: value.name, phone: value.phone, address: value.address, offers_ok: value.offers_ok, delivery_fee: value.delivery_fee, ...(value.pay_plan ? { pay_plan: value.pay_plan, lat: value.lat, lng: value.lng } : {}) }), [map, showMap] = useState(false), [found, setFound] = useState<any[]>([]);
   const look = (x: Partial<Person>, q: string) => { set({ ...f, ...x }); if (q.length > 2) get(`customers/find?q=${encodeURIComponent(q)}`).then(setFound, () => {}); else setFound([]); };
+  const o = s.settings.online, shop = o.lat !== null && o.lng !== null ? { lat: o.lat, lng: o.lng } : null, pinned = f.lat != null && f.lng != null, km = pinned && shop ? distance(shop, { lat: f.lat!, lng: f.lng! }) : null;
+  if (map) return <PinSheet title="Where is it?" start={pinned ? { lat: f.lat!, lng: f.lng! } : shop} close={() => showMap(false)} save={(p) => { const fee = shop ? feeFor(o.fees, distance(shop, p)) : null; set({ ...f, ...p, ...(fee === null ? {} : { delivery_fee: fee }) }); showMap(false); }} />;
   return <Sheet title={type === 'deliver' ? 'Deliver to' : 'Customer'} onClose={close} foot={<button className="btn main-btn grow" onClick={() => save(f)}>Save</button>}>
     <Text label="Phone" type="tel" inputMode="tel" value={f.phone} set={(v) => look({ phone: v }, v)} placeholder="077 123 4567" autoFocus />
     <Text label="Name" value={f.name} set={(v) => look({ name: v }, v)} />
     {!!found.length && <div className="card flush list">{found.map((c) => <button key={c.id} onClick={() => { set({ ...f, name: c.name, phone: showPhone(c.phone), address: c.address || f.address, offers_ok: !!c.offers_ok }); setFound([]); }}><div className="grow"><div className="b">{c.name || 'No name'}</div><div className="soft small">{showPhone(c.phone)}{c.note && `, ${c.note}`}</div></div></button>)}</div>}
-    {type === 'deliver' && <><Text label="Address" area value={f.address} set={(address) => set({ ...f, address })} />{!fixedFee && <Money label="Delivery fee (Rs)" cents={f.delivery_fee ?? s.settings.sales.delivery_fee} set={(delivery_fee) => set({ ...f, delivery_fee })} />}</>}
+    {type === 'deliver' && <><Text label="Address" area value={f.address} set={(address) => set({ ...f, address })} />{f.pay_plan && <><div className="row"><button className="btn sm" onClick={() => showMap(true)}><MapPin size={17} />{pinned ? 'Change the place on the map' : 'Show the place on the map'}</button><span className="soft small">{km !== null ? `${km.toFixed(1)} km away` : 'Helps the rider find it'}</span></div>
+      <div className="col gap6"><span className="b">How will they pay?</span><div className="portions">{(Object.keys(PAY) as PayWay[]).map((k) => <button key={k} className={'opt' + (k === f.pay_plan ? ' on' : '')} aria-pressed={k === f.pay_plan} onClick={() => set({ ...f, pay_plan: k })}><b>{PAY[k]}</b><span className="soft small">{{ cash: 'The rider collects it', card: 'At the door or counter', bank: 'They send the slip' }[k]}</span></button>)}</div></div></>}{!fixedFee && <Money label="Delivery fee (Rs)" cents={f.delivery_fee ?? s.settings.sales.delivery_fee} set={(delivery_fee) => set({ ...f, delivery_fee })} />}</>}
     <label className="row"><input type="checkbox" checked={f.offers_ok} onChange={(e) => set({ ...f, offers_ok: e.target.checked })} style={{ width: 22, height: 22 }} /><span>This customer said yes to offers on WhatsApp</span></label>
   </Sheet>;
 }

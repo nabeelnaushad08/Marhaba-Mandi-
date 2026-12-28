@@ -34,15 +34,15 @@ function Settle({ order: o, close, done }: PayProps & { order: Order }) {
 function Take({ draft, order, close, done }: PayProps) {
   const s = useStart(), due = order ? owing(order) : reckon(draft!, s).t.total;
   const [method, setMethod] = useState('cash'), [given, setGiven] = useState(0), [typed, setTyped] = useState(false), [ways, setWays] = useState(1), [paid, setPaid] = useState<Order | null>(null), [back, setBack] = useState(0), [tel, setTel] = useState(order?.customer_phone ? showPhone(order.customer_phone) : draft?.phone ?? ''), [name, setName] = useState(order?.customer_name ?? draft?.name ?? ''), [ok, setOk] = useState(draft?.offers_ok ?? false);
-  const [needTill, setNeedTill] = useState(false), [parts, setParts] = useState<{ id: string; method: string; amount: number; given: number }[]>([]);
+  const [ref, setRef] = useState(''), [needTill, setNeedTill] = useState(false), [parts, setParts] = useState<{ id: string; method: string; amount: number; given: number; ref?: string }[]>([]);
   if (paid) return <Done order={paid} back={back} close={done} tel={tel} name={name} />;
   const left = due - parts.reduce((n, p) => n + p.amount, 0), share = ways > 1 ? Math.min(left, Math.ceil(due / ways / 100) * 100) : left, methods = s.settings.sales.methods.filter((m) => m.on);
   const amount = method === 'cash' ? given : typed ? given : share, now1 = Math.min(amount, left), change = method === 'cash' ? Math.max(0, given - left) : 0, enough = now1 >= left;
   // Typing starts a new amount, unless one is being typed already. Whole rupees only.
   const press = (k: string) => { setTyped(true); setGiven((g) => { const was = typed ? g / 100 : 0; return 100 * (k === '<' ? Math.floor(was / 10) : Math.min(9_999_999, k === '00' ? was * 100 : was * 10 + Number(k))); }); };
   const finish = async () => {
-    const mine = { id: uid(), method, amount: now1, given: method === 'cash' ? given : now1 };
-    if (!enough) { setParts([...parts, mine]); setGiven(0); setTyped(false); return; }
+    const mine = { id: uid(), method, amount: now1, given: method === 'cash' ? given : now1, ...(ref.trim() && method !== 'cash' ? { ref: ref.trim() } : {}) };
+    if (!enough) { setParts([...parts, mine]); setRef(''); setGiven(0); setTyped(false); return; }
     const payments = [...parts, mine].filter((p) => p.amount || due === 0), who = tel.trim() ? { phone: tel, name, ...(ok ? { offers_ok: true } : {}) } : null, cash = payments.some((p) => p.method === 'cash');
     if (tel.trim() && !phone(tel)) throw new Error('That phone number is not complete');
     let r: { order: Order; jobs?: Job[] } | null;
@@ -68,6 +68,7 @@ function Take({ draft, order, close, done }: PayProps) {
       <div className="methods" role="group" aria-label="How it is paid">{methods.map((m) => <button key={m.id} className={'opt' + (m.id === method ? ' on' : '')} aria-pressed={m.id === method} style={{ justifyItems: 'center' }} onClick={() => { setMethod(m.id); setGiven(0); setTyped(false); }}>{methodIcon(m.id)}{m.name}</button>)}</div>
       {method === 'cash' && <><div className="col gap6"><span className="b">Cash from the customer</span><div className="chips">{notes(share).map((n, i) => <button key={n} className={'chip' + (given === n ? ' on' : '')} onClick={() => { setGiven(n); setTyped(false); }}>{i ? rs(n) : `Exact, ${rs(n)}`}</button>)}</div></div>
         <div className={'change' + (enough ? '' : ' short')} aria-live="polite">{enough ? <><span className="b">Balance to give back</span><b>{rs(change)}</b></> : <><span className="b">{given ? 'Still missing' : 'Tap or type the cash you got'}</span><b>{given ? rs(left - given) : ''}</b></>}</div></>}
+      {method !== 'cash' && <Text label={method === 'card' ? 'Number on the card slip (if you like)' : 'Number of the transfer (if you like)'} help="Makes it easy to find when you check the day" value={ref} set={setRef} maxLength={40} />}
       <div className="row wrap"><span className="b">Split equally</span><Seg value={String(ways)} set={(v) => { setWays(Number(v)); setGiven(0); setTyped(false); }} list={['1', '2', '3', '4', '5', '6'].map((n) => [n, n === '1' ? 'No' : n])} label="Number of people" />{ways > 1 && <span className="soft">{rs(Math.ceil(due / ways / 100) * 100)} each</span>}</div>
       <div className="two"><Text label="Customer phone (if they like)" type="tel" inputMode="tel" value={tel} set={setTel} placeholder="077 123 4567" /><Text label="Name" value={name} set={setName} /></div>
       {tel.trim() && <label className="row"><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} style={{ width: 22, height: 22 }} /><span>They said yes to offers on WhatsApp</span></label>}

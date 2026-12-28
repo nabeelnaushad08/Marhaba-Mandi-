@@ -1,3 +1,4 @@
+import { ONLINE, distance, feeFor, shut } from '../shared/online';
 import { describe, expect, it } from 'vitest';
 import { type Offer, type Rules, addDays, type Numbers, billNumber, countKey, dayOf, dayStart, notes, offerRuns, offlineNumber, owing, phone, priced, rs, showPhone, totals } from '../shared/calc';
 
@@ -67,4 +68,15 @@ describe('a dish on the bill', () => {
   const p = { id: 'l', item_id: 'i', portion_id: 'f', options: ['r2'], qty: 2, note: '' };
   it('takes its price from the menu', () => expect(priced(p, m)).toMatchObject({ price: 2000, portion: 'Full' }));
   it('needs what must be chosen', () => { expect(priced({ ...p, options: [] }, m)).toContain('choose rice'); expect(priced({ ...p, options: ['r1', 'r2'] }, m)).toContain('too many'); expect(priced({ ...p, portion_id: 'x' }, m)).toContain('portion'); });
+});
+
+describe('online orders', () => {
+  const at = (day: string, h: number, m = 0) => Date.parse(`${day}T00:00:00Z`) - 330 * 60e3 + (h * 60 + m) * 60e3, o = { ...ONLINE, on: true, from: 660, to: 1320 };
+  it('opens and closes on time, also after midnight', () => {
+    expect(shut(o, 0, at('2026-12-28', 10, 59))).toMatch('11 AM to 10 PM'); expect(shut(o, 0, at('2026-12-28', 11))).toBe(''); expect(shut(o, 0, at('2026-12-28', 22))).not.toBe('');
+    const late = { ...o, from: 1080, to: 120, closed: [1] }; expect(shut(late, 0, at('2026-12-28', 1))).toBe(''); expect(shut(late, 0, at('2026-12-28', 19))).toMatch('today'); expect(shut(late, 0, at('2026-12-29', 1))).toMatch('today'); expect(shut(o, at('2026-12-28', 13), at('2026-12-28', 12))).toMatch('paused');
+  });
+  it('finds the delivery fee by distance', () => {
+    expect(distance({ lat: 7.1643, lng: 80.5696 }, { lat: 7.2906, lng: 80.6337 })).toBeCloseTo(15.7, 0); const fees = [{ km: 3, fee: 1 }, { km: 6, fee: 2 }]; expect([3, 3.1, 6.1].map((k) => feeFor(fees, k))).toEqual([1, 2, null]);
+  });
 });

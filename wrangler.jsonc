@@ -10,7 +10,7 @@
   "durable_objects": { "bindings": [{ "name": "FLOOR", "class_name": "Floor" }] },
   "migrations": [{ "tag": "floor", "new_sqlite_classes": ["Floor"] }],
   "observability": { "enabled": true },
-  "assets": { "directory": "./dist/", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/r/*", "/pic/*", "/hook/*"] },
+  "assets": { "directory": "./dist/", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/r/*", "/pic/*", "/hook/*", "/shop/*"] },
   // The id is filled in once, when the database is made in the restaurant's own Cloudflare account. See README.md.
   "d1_databases": [{ "binding": "DB", "database_name": "marhaba-mandi-db", "database_id": "9ba4b8f6-4b2f-40c5-b0f2-79783f007bee", "migrations_dir": "migrations" }]
 }

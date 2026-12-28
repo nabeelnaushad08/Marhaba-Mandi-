@@ -9,10 +9,13 @@ import * as M from './menu';
 import * as people from './customers';
 import * as wa from './whatsapp';
 import * as bk from './backup';
+import * as web from './online';
 import { listen } from './floor';
 export { Floor } from './floor';
 
 async function start(c: Ctx): Promise<Start> {
+  // A rider's phone gets no menu costs, no orders and no customers.
+  if (web.little(c)) { const s = await settings(c.env); return { user: c.user, settings: s, categories: [], items: [], groups: [], offers: [], tables: [], orders: [], shift: null, reservations: [], waiting: 0, at: Date.now() }; }
   const [s, m, tables, open, shift, reservations, waiting] = await Promise.all([settings(c.env), menu(c.env), all(c.env, 'SELECT * FROM dining_tables WHERE active = 1 ORDER BY sort'), orders.active(c.env), money.openShift(c.env), people.upcoming(c.env), orders.waiting(c.env)]);
   // What a dish costs to make is for people who may see profit.
   const items = c.user.perms.includes('menu') || c.user.perms.includes('reports') ? m.items : m.items.map((i) => ({ ...i, portions: i.portions.map(({ cost, ...p }) => p) }));
@@ -33,6 +36,9 @@ const ROUTES: [method: string, path: string, who: Perm | Perm[] | '', run: Handl
   ['POST', 'pictures', 'menu', M.savePicture], ['PUT', 'items/:id', 'menu', M.saveItem], ['DELETE', 'items/:id', 'menu', M.removeItem], ['POST', 'items/:id/stock', 'soldout', M.stock],
   ['PUT', 'categories', 'menu', M.saveCategories], ['PUT', 'groups/:id', 'menu', M.saveGroup], ['DELETE', 'groups/:id', 'menu', M.removeGroup], ['PUT', 'offers/:id', 'menu', M.saveOffer], ['DELETE', 'offers/:id', 'menu', M.removeOffer],
   ['PUT', 'tables', 'settings', M.saveTables], ['PUT', 'settings', 'settings', M.saveSettings], ['GET', 'history', 'settings', M.history],
+  ['GET', 'online', 'online', web.board], ['POST', 'online/pause', 'online', web.pause], ['POST', 'online/:id/accept', 'online', web.accept], ['POST', 'online/:id/decline', 'online', web.decline], ['POST', 'online/:id/paid', 'online', web.paid], ['POST', 'online/:id/refuse', 'online', web.refuseSlip], ['POST', 'online/:id/slip', 'online', web.staffSlip],
+  ['POST', 'online/:id/plan', 'online', web.plan], ['POST', 'online/:id/rider', 'online', web.assign], ['POST', 'online/:id/step', 'online', web.step], ['GET', 'slips/:id', 'online', web.slip], ['POST', 'riders/:id/cash', 'pay', web.handover],
+  ['GET', 'checks', 'pay', web.checks], ['POST', 'checks', 'pay', web.countDay], ['POST', 'checks/:id', 'pay', web.tick], ['GET', 'rides', 'deliver', web.rides], ['POST', 'rides/at', 'deliver', web.rideAt], ['POST', 'rides/:id', 'deliver', web.rideStep],
   ['GET', 'customers', 'customers', people.customers], ['GET', 'customers/find', 'order', people.find], ['GET', 'customers/:id', 'customers', people.customer], ['PUT', 'customers/:id', 'customers', people.saveCustomer], ['DELETE', 'customers/:id', 'messages', people.removeCustomer],
   ['PUT', 'customer-groups/:id', 'customers', people.saveGroup], ['DELETE', 'customer-groups/:id', 'customers', people.removeGroup], ['PUT', 'reservations/:id', 'reserve', people.reserve],
   ['GET', 'messages', 'messages', wa.messages], ['POST', 'messages/count', 'messages', wa.count], ['GET', 'messages/:id', 'messages', wa.message], ['POST', 'messages/:id', 'messages', wa.startMessage], ['POST', 'messages/:id/stop', 'messages', wa.stopMessage], ['POST', 'sends/:id', 'messages', wa.sentByHand],
@@ -81,6 +87,7 @@ export default {
         return p ? new Response(new Uint8Array(p.data), { headers: { 'content-type': p.mime, 'cache-control': 'public, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' } }) : new Response('Not found', { status: 404 });
       }
       if (url.pathname.startsWith('/r/')) return url.searchParams.has('data') ? await publicBill(env, url.pathname.slice(3)) : env.ASSETS.fetch(new Request(url.origin + '/', { headers: req.headers }));
+      if (url.pathname.startsWith('/shop/')) { const r = await web.shop(req, env, url, (p) => ctx.waitUntil(p)), h = new Headers(r.headers); h.set('cache-control', 'no-store'); return new Response(r.body, { status: r.status, headers: h }); }
       if (url.pathname.startsWith('/api/')) { const r = await api(req, env, url, ctx); if (r.status !== 101 && !r.headers.has('cache-control')) { const h = new Headers(r.headers); h.set('cache-control', 'no-store'); return new Response(r.body, { status: r.status, headers: h }); } return r; }
       return env.ASSETS.fetch(req);
     } catch (e) {
@@ -90,6 +97,7 @@ export default {
     }
   },
   async scheduled(ev, env, ctx) {
-    ctx.waitUntil((ev.cron === '0 23 * * *' ? bk.backup(env) : wa.work(env)).catch((e) => console.error('Request failed schedule', String(e))));
+    const night = ev.cron === '0 23 * * *';
+    for (const job of [web.tidy(env, night, (p) => ctx.waitUntil(p)), night ? bk.backup(env) : wa.work(env)]) ctx.waitUntil(job.catch((e) => console.error('Request failed schedule', String(e))));
   },
 } satisfies ExportedHandler<AppEnv>;

@@ -5,8 +5,8 @@ import { type AppEnv, type Ctx, HttpError, all, audit, random, sameText, save, s
 import { lock, unlock } from './whatsapp';
 import { strongOnly } from './auth';
 
-const BASE = ['users', 'pictures', 'categories', 'items', 'option_groups', 'offers', 'dining_tables', 'customers', 'customer_groups', 'group_members', 'shifts', 'reservations', 'day_numbers'];
-const MONTH: Record<string, string> = { orders: 'day LIKE ?', order_lines: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', tickets: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', payments: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', expenses: 'day LIKE ?' };
+const BASE = ['users', 'pictures', 'categories', 'items', 'option_groups', 'offers', 'dining_tables', 'customers', 'customer_groups', 'group_members', 'shifts', 'reservations', 'day_numbers', 'blocked', 'day_checks'];
+const MONTH: Record<string, string> = { orders: 'day LIKE ?', order_lines: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', tickets: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', payments: 'order_id IN (SELECT id FROM orders WHERE day LIKE ?)', expenses: 'day LIKE ?', deliveries: 'id IN (SELECT id FROM orders WHERE day LIKE ?)' };
 /** Passwords, PINs and access keys never leave the database. */
 const HIDE: Record<string, string[]> = { users: ['salt', 'hash', 'pin_salt', 'pin_hash'] };
 
