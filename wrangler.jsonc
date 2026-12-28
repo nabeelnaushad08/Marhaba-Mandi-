@@ -1,0 +1,16 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "marhaba-mandi",
+  "main": "./src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // Every 5 minutes: WhatsApp messages still waiting. 23:00 UTC is 4:30 in the morning in Sri Lanka: the backup to Google Drive.
+  "triggers": { "crons": ["*/5 * * * *", "0 23 * * *"] },
+  "placement": { "region": "aws:ap-southeast-1" },
+  // Keeps every screen up to date the moment an order changes. Part of the free plan, and it sleeps in between.
+  "durable_objects": { "bindings": [{ "name": "FLOOR", "class_name": "Floor" }] },
+  "migrations": [{ "tag": "floor", "new_sqlite_classes": ["Floor"] }],
+  "observability": { "enabled": true },
+  "assets": { "directory": "./dist/", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*", "/r/*", "/pic/*", "/hook/*"] },
+  // The id is filled in once, when the database is made in the restaurant's own Cloudflare account. See README.md.
+  "d1_databases": [{ "binding": "DB", "database_name": "marhaba-mandi-db", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }]
+}

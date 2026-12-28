@@ -1,0 +1,81 @@
+<# :
+@echo off
+title Marhaba printer helper
+powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -Command "$self='%~f0'; Invoke-Expression ((Get-Content -LiteralPath $self -Raw -Encoding UTF8))"
+exit /b
+#>
+# Marhaba printer helper. It lets the restaurant's own web page print without a print window, on any printer of this
+# computer (USB) or of the same Wi-Fi. It listens only on this computer, and answers only the address below.
+$allowed = '__ORIGIN__'
+$port = 9123
+$ErrorActionPreference = 'Stop'
+
+# Start with Windows from now on. Delete "Marhaba printer helper.cmd" in the Startup folder to undo this.
+if ($self -and $env:APPDATA) {
+  $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\Marhaba printer helper.cmd'
+  if ($self -ne $startup) { try { Copy-Item -LiteralPath $self -Destination $startup -Force } catch { Write-Host 'Could not add it to Startup. Open this file again after each restart.' } }
+}
+
+if (-not ('MarhabaRaw' -as [type])) { Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class MarhabaRaw {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public class DOCINFO { public string name; public string output; public string type; }
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool OpenPrinterW(string n, out IntPtr h, IntPtr d);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool ClosePrinter(IntPtr h);
+  [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern int StartDocPrinterW(IntPtr h, int l, [In] DOCINFO d);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndDocPrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool StartPagePrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool EndPagePrinter(IntPtr h);
+  [DllImport("winspool.drv", SetLastError = true)] static extern bool WritePrinter(IntPtr h, byte[] b, int n, out int w);
+  public static void Send(string printer, byte[] data) {
+    IntPtr h; if (!OpenPrinterW(printer, out h, IntPtr.Zero)) throw new Exception("Windows cannot find the printer " + printer);
+    try {
+      if (StartDocPrinterW(h, 1, new DOCINFO { name = "Marhaba bill", type = "RAW" }) == 0) throw new Exception("The printer did not accept the bill");
+      StartPagePrinter(h); int w; bool ok = WritePrinter(h, data, data.Length, out w); EndPagePrinter(h); EndDocPrinter(h);
+      if (!ok || w != data.Length) throw new Exception("The printer stopped in the middle");
+    } finally { ClosePrinter(h); }
+  }
+}
+'@ }
+
+function Send-Network([string]$hostname, [int]$p, [byte[]]$data) {
+  if ($hostname -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|127\.)[\d.]+$') { throw 'The printer address must be on this Wi-Fi, such as 192.168.1.50' }
+  $c = New-Object System.Net.Sockets.TcpClient
+  try {
+    if (-not $c.ConnectAsync($hostname, $p).Wait(4000)) { throw "The printer at $hostname does not answer. Is it switched on?" }
+    $s = $c.GetStream(); $s.WriteTimeout = 15000; $s.Write($data, 0, $data.Length); $s.Flush(); Start-Sleep -Milliseconds 200
+  } catch [System.AggregateException] { throw "The printer at $hostname does not answer. Is it switched on?" } finally { $c.Close() }
+}
+
+try { $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $port); $listener.Start() }
+catch { Write-Host 'The helper is already running.'; Start-Sleep 3; exit }
+Write-Host "Marhaba printer helper is running. Leave this window open or minimised."
+while ($true) {
+  $client = $listener.AcceptTcpClient()
+  try {
+    $client.ReceiveTimeout = 5000; $stream = $client.GetStream()
+    $head = New-Object System.Collections.Generic.List[byte]
+    while ($head.Count -lt 16384) { $b = $stream.ReadByte(); if ($b -lt 0) { break }; $head.Add([byte]$b); $n = $head.Count; if ($n -ge 4 -and $head[$n-1] -eq 10 -and $head[$n-2] -eq 13 -and $head[$n-3] -eq 10) { break } }
+    $lines = [Text.Encoding]::ASCII.GetString($head.ToArray()) -split "`r`n"; $first = $lines[0] -split ' '
+    $h = @{}; foreach ($l in $lines[1..($lines.Count - 1)]) { $i = $l.IndexOf(':'); if ($i -gt 0) { $h[$l.Substring(0, $i).ToLower()] = $l.Substring($i + 1).Trim() } }
+    $status = '200 OK'; $answer = @{ ok = $true }
+    if ($h['origin'] -ne $allowed) { $status = '403 Forbidden'; $answer = @{ error = 'Not allowed' } }
+    elseif ($first[0] -eq 'GET' -and $first[1] -eq '/printers') {
+      $list = @(); try { $list = @([System.Drawing.Printing.PrinterSettings]::InstalledPrinters | ForEach-Object { "$_" }) } catch { try { $list = @(Get-CimInstance Win32_Printer | ForEach-Object { $_.Name }) } catch { } }
+      $answer = @{ printers = $list }
+    }
+    elseif ($first[0] -eq 'POST' -and $first[1] -eq '/print') {
+      $want = [int]$h['content-length']; if ($want -gt 8000000) { throw 'Too large' }
+      $buf = New-Object byte[] $want; $at = 0; while ($at -lt $want) { $r = $stream.Read($buf, $at, $want - $at); if ($r -le 0) { break }; $at += $r }
+      try {
+        $job = [Text.Encoding]::UTF8.GetString($buf) | ConvertFrom-Json; $data = [Convert]::FromBase64String($job.data)
+        if ($job.host) { Send-Network $job.host ([int]$job.port) $data } else { [MarhabaRaw]::Send($job.printer, $data) }
+        Write-Host ("{0:HH:mm:ss}  printed" -f (Get-Date))
+      } catch { $status = '500 Error'; $m = $_.Exception; while ($m.InnerException) { $m = $m.InnerException }; $answer = @{ error = $m.Message }; Write-Host $m.Message }
+    }
+    elseif ($first[0] -ne 'OPTIONS') { $status = '404 Not Found'; $answer = @{ error = 'Not found' } }
+    $body = [Text.Encoding]::UTF8.GetBytes(($answer | ConvertTo-Json -Compress))
+    $out = "HTTP/1.1 $status`r`nAccess-Control-Allow-Origin: $allowed`r`nVary: Origin`r`nAccess-Control-Allow-Headers: content-type`r`nAccess-Control-Allow-Methods: GET, POST`r`nAccess-Control-Allow-Private-Network: true`r`nContent-Type: application/json; charset=utf-8`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n"
+    $o = [Text.Encoding]::ASCII.GetBytes($out); $stream.Write($o, 0, $o.Length); $stream.Write($body, 0, $body.Length); $stream.Flush()
+  } catch { Write-Host $_.Exception.Message } finally { $client.Close() }
+}

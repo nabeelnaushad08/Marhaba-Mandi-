@@ -1,0 +1,45 @@
+// Everything the owner can change under Settings, with what a new restaurant starts with.
+import type { Charge } from './calc';
+
+export interface Shop { name: string; name2: string; line: string; address: string; phone: string; web: string; tax_no: string; /** Picture id. Empty until the logo is added. */ logo: string; colour: string }
+export interface Receipt { greeting: string; /** Closing lines. A different one is printed on each bill, in turn. */ wishes: string[]; invite: string; qr: string; qr_label: string; show_cashier: boolean; font: 'normal' | 'large' }
+export interface Method { id: string; name: string; on: boolean }
+export interface Sales { prefix: string; /** Hour the business day starts. */ start_hour: number; round: number; charges: Charge[]; methods: Method[]; delivery_fee: number; notes: string[]; reasons: string[]; /** Most a cashier can take off without a manager, in hundredths of a percent. */ free_discount: number }
+export interface Kitchen { stations: { id: string; name: string }[]; /** The name printed on top of each copy. */ ticket_copies: string[]; receipt_copies: string[]; print_tickets: boolean; late_minutes: number }
+export interface Messages { receipt_text: string; auto_receipt: boolean }
+export interface Settings { shop: Shop; receipt: Receipt; sales: Sales; kitchen: Kitchen; messages: Messages }
+
+export const COLOURS: Record<string, [name: string, main: string, dark: string]> = {
+  pomegranate: ['Pomegranate', '#9c1c3c', '#6d0f27'], palm: ['Palm green', '#12664a', '#0a4532'], indigo: ['Night indigo', '#33408f', '#212b66'],
+  oud: ['Oud brown', '#7a4522', '#532d13'], teal: ['Sea teal', '#0f6673', '#08454e'], charcoal: ['Charcoal', '#3a3a42', '#232329'],
+};
+export const DEFAULTS: Settings = {
+  shop: { name: 'Marhaba Mandi', name2: 'مرحبا مندي', line: 'Arabian mandi and majlis dining', address: 'Gampola, Sri Lanka', phone: '', web: '', tax_no: '', logo: '', colour: 'pomegranate' },
+  receipt: {
+    greeting: 'Marhaba! Welcome to our majlis.',
+    wishes: [
+      'Thank you for sharing your meal with us. May your table always be full and your company always be good.',
+      'It was our joy to serve you today. May every meal bring your family closer.',
+      'Shukran for dining with us. You came as a guest and you leave as family.',
+      'Thank you for choosing us. We cooked this with care and we hope you tasted it.',
+    ],
+    invite: 'Please come again soon. Your place in the majlis is waiting.', qr: '', qr_label: 'Tell us how it was', show_cashier: true, font: 'normal',
+  },
+  sales: {
+    prefix: 'MM', start_hour: 4, round: 100, delivery_fee: 30000, free_discount: 1000,
+    charges: [
+      { id: 'service', name: 'Service charge', kind: 'percent', value: 1000, types: ['dine'], on: false, tax: false },
+      { id: 'vat', name: 'VAT', kind: 'percent', value: 1800, types: [], on: false, tax: true },
+    ],
+    methods: [{ id: 'cash', name: 'Cash', on: true }, { id: 'card', name: 'Card', on: true }, { id: 'qr', name: 'LankaQR', on: true }, { id: 'bank', name: 'Bank transfer', on: true }, { id: 'uber', name: 'Uber Eats', on: false }, { id: 'pickme', name: 'PickMe Food', on: false }],
+    notes: ['Less spicy', 'Extra spicy', 'No onion', 'No nuts', 'Extra gravy', 'Serve together', 'Pack separately'],
+    reasons: ['Customer changed their mind', 'Wrong item entered', 'Sold out', 'Took too long', 'Food was not right'],
+  },
+  kitchen: { stations: [{ id: 'kitchen', name: 'Kitchen' }, { id: 'bar', name: 'Juice bar' }], ticket_copies: ['Kitchen'], receipt_copies: ['Customer'], print_tickets: true, late_minutes: 20 },
+  messages: { receipt_text: 'Marhaba {name}! Thank you for dining at {shop}. Your bill {bill} is {total}. See it here: {link}', auto_receipt: false },
+};
+export function withDefaults(s: Partial<Settings> | null): Settings {
+  const out: any = structuredClone(DEFAULTS);
+  for (const k of Object.keys(out)) Object.assign(out[k], (s as any)?.[k] ?? {});
+  return out;
+}
