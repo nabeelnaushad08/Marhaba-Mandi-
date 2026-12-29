@@ -276,6 +276,19 @@ await test('a price that changes after ordering stays as agreed, and floods are 
   let stop = 0; for (let i = 0; i < 9; i++) { r = await shopAsk('POST', 'orders', order1({ phone: `07712300${10 + i}` })); if (r.status === 429) stop++; } assert.ok(stop > 0, 'nothing stopped a flood');
   const z = (await owner.ok('GET', 'till')).now; await owner.ok('POST', 'till/close', { id: z.id, counted: z.expected, note: '' });
 });
+await test('printers for all devices: a key opens only its own prints, each is collected once', async () => {
+  await cook.no(403, 'POST', 'stations', { name: 'X' }); const a = await cashier.ok('POST', 'stations', { name: 'Counter computer' }), b = await owner.ok('POST', 'stations', { name: 'Second' }), pid = uid(), data = Buffer.from('paper').toString('base64');
+  const by = async (k, m, p, body) => { const r = await fetch(`${url}/api/print/${p}`, { method: m, headers: { authorization: 'Bearer ' + k, 'content-type': 'application/json' }, body: body && JSON.stringify(body) }); return { status: r.status, d: await r.json() }; };
+  await cashier.ok('PUT', 'stations/' + a.id, { printers: [{ id: pid, name: 'POS80', how: 'windows', paper: '80', cut: true, drawer: true, duties: ['receipt'], target: 'SECRET-NAME', port: 0, spare: '192.168.1.50' }] });
+  const st = (await waiter.ok('GET', 'start')).stations; assert.equal(st.length, 1); assert.equal(JSON.stringify(st).includes('SECRET-NAME') || JSON.stringify(st).includes(a.token) || JSON.stringify(await owner.ok('GET', 'stations')).includes(a.token), false);
+  const send = async (id = uid()) => { assert.equal((await waiter.ok('POST', 'prints', { id, station: a.id, printer: pid, data })).on, false); return id; }, one = await send(); await send(one);
+  assert.equal((await by('0'.repeat(64), 'GET', 'next')).status, 401); assert.equal((await by(b.token, 'GET', 'next')).d.print, null); assert.equal((await fetch(url + '/api/start', { headers: { authorization: 'Bearer ' + a.token } })).status, 401);
+  const all = await Promise.all([1, 2, 3].map(() => by(a.token, 'GET', 'next'))), got = all.filter((x) => x.d.print); assert.equal(got.length, 1); assert.deepEqual([got[0].d.print.target, got[0].d.print.spare, got[0].d.print.data], ['SECRET-NAME', '192.168.1.50', data]);
+  assert.deepEqual((await waiter.ok('POST', 'prints/state', { ids: [one], cancel: true })).cancelled, []); await by(b.token, 'POST', 'done', { id: one }); assert.equal((await waiter.ok('POST', 'prints/state', { ids: [one] })).prints[0].done_at, null); await by(a.token, 'POST', 'done', { id: one }); assert.ok((await waiter.ok('POST', 'prints/state', { ids: [one] })).prints[0].done_at);
+  const two = await send(); await by(a.token, 'GET', 'next'); await by(a.token, 'POST', 'done', { id: two, error: 'The printer does not answer', again: true }); assert.equal((await by(a.token, 'GET', 'next')).d.print.id, two); await by(a.token, 'POST', 'done', { id: two });
+  const three = await send(); assert.deepEqual((await waiter.ok('POST', 'prints/state', { ids: [three], cancel: true })).cancelled, [three]); assert.equal((await by(a.token, 'GET', 'next')).d.print, null);
+  await waiter.no(403, 'DELETE', 'stations/' + a.id); await owner.ok('DELETE', 'stations/' + a.id); await owner.ok('DELETE', 'stations/' + b.id); assert.equal((await by(a.token, 'GET', 'next')).status, 401);
+});
 await test('Google Drive: connect, back up twice into the same files, no secrets inside', async () => {
   const { url: go } = await owner.ok('POST', 'drive', { client: 'x.apps.googleusercontent.com', secret: 's' }), state = new URL(go).searchParams.get('state');
   const bad = await owner.raw('GET', '/api/drive/callback?code=1&state=nope'); assert.match(bad.headers.get('location'), /too\+long/);

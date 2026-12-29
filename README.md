@@ -96,7 +96,7 @@ On a takeaway order, tap who brings it. The name goes on the bill and the kitche
 
 ## Printing from phones
 
-Phones and tablets need no printer setup. Their bills and kitchen tickets print at the counter, as long as the system is open on the counter computer. Papers older than 30 minutes no longer come out by themselves.
+Phones and tablets need no printer setup. Their bills and kitchen tickets go to the printing program on the counter computer (Settings, Printing, Install printing). No browser has to be open there, but the computer must be on, with someone signed in to Windows. Without the program they print only while the system is open on that computer. Papers older than 30 minutes no longer come out by themselves.
 
 A phone can also have its own printer (Settings, Printing). It then opens one print window with the bill and, under a line to tear along, the kitchen ticket. Through the counter computer both print in the same moment and each is cut by itself.
 

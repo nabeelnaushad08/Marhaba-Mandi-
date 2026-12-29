@@ -1,0 +1,31 @@
+// The real printing program against the real server, with pretend network printers and no browser anywhere.
+// node test/run.mjs program    (needs PowerShell: powershell.exe on Windows, or PWSH=path elsewhere)
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+const url = process.argv[2], uid = () => crypto.randomUUID(), wait = (ms) => new Promise((r) => setTimeout(r, ms)); let cookie = '';
+const ask = async (method, p, body, headers = {}) => { const r = await fetch(url + '/api/' + p, { method, headers: { origin: url, cookie, ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body && JSON.stringify(body) }); const c = r.headers.getSetCookie().map((x) => x.split(';')[0]).join('; '); if (c) cookie = c; return { status: r.status, d: await r.json() }; };
+const ok = async (...a) => { const r = await ask(...a); assert.equal(r.status, 200, JSON.stringify(r.d)); return r.d; };
+const until = async (f, ms = 15000, what = '') => { const t = Date.now(); for (;;) { const v = await f(); if (v) return v; if (Date.now() - t > ms) throw new Error('waited too long: ' + what); await wait(50); } };
+const papers = []; const open = (port) => new Promise((r) => { const s = net.createServer((c) => { const l = []; c.on('data', (d) => l.push(d)); c.on('error', () => {}); c.on('end', () => papers.push({ at: Date.now(), port, text: Buffer.concat(l).toString() })); }).listen(port, '127.0.0.1', () => r(s)); });
+const A = Number(new URL(url).port) + 4000, B = A + 1; await open(A); let b = await open(B);
+await ok('POST', 'setup', { code: 'TEST-CODE', name: 'Owner', username: 'owner', key: crypto.createHash('sha256').update('x').digest('hex'), password: crypto.createHash('sha256').update('x').digest('hex') }).catch((e) => { console.log('setup', e.message); throw e; });
+const key = await ok('POST', 'stations', { name: 'Counter computer' }), P1 = uid(), P2 = uid(), printer = (id, port, duties) => ({ id, name: 'P' + port, how: 'wifi', paper: '80', cut: true, drawer: false, duties, target: '127.0.0.1', port });
+await ok('PUT', 'stations/' + key.id, { printers: [printer(P1, A, ['receipt']), printer(P2, B, ['kitchen'])] });
+const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'marhaba-')), 'program.ps1'); fs.writeFileSync(file, '\ufeff' + fs.readFileSync('web/print/helper.ps1.txt', 'utf8').replace('__ORIGIN__', url).replace('__STATION__', key.id).replace('__TOKEN__', key.token).replace('$port = 9123', `$port = ${A + 10}`));
+let said = ''; const start = () => { const p = spawn(process.env.PWSH ?? 'powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file], { env: { ...process.env, DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1', NO_PROXY: 'localhost,127.0.0.1' } }); p.stdout.on('data', (d) => (said += d)); p.stderr.on('data', (d) => (said += d)); return p; };
+const send = (printer, text, more = {}) => ok('POST', 'prints', { id: uid(), station: key.id, printer, data: Buffer.from(text).toString('base64'), ...more }), on = async () => (await ok('GET', 'stations')).find((s) => s.id === key.id).on, got = (t) => papers.filter((p) => p.text === t).length;
+let run = start(), good = 0; const test = async (name, f) => { try { await f(); good++; } catch (e) { process.exitCode = 1; console.log('FAILED', name, e.message, '\n', said.slice(-1500)); } };
+await test('it connects by itself', () => until(on, 40000, 'connection'));
+await test('a phone prints with no browser open', async () => { const t = Date.now(); assert.equal((await send(P1, 'bill one')).on, true); await until(() => got('bill one'), 8000, 'bill'); console.log(`bill came out after ${papers.at(-1).at - t} ms`); });
+await test('bill and KOT together, each once', async () => { const t = Date.now(); await Promise.all([send(P1, 'bill two'), send(P2, 'kot two', { ticket: true })]); await until(() => got('bill two') && got('kot two'), 8000, 'both'); console.log(`both came out after ${Math.max(...papers.slice(-2).map((p) => p.at)) - t} ms`); await wait(1500); assert.deepEqual([got('bill two'), got('kot two')], [1, 1]); });
+await test('the same paper sent twice prints once', async () => { const id = uid(); await send(P1, 'same', { id }); await send(P1, 'same', { id }); await until(() => got('same')); await wait(1500); assert.equal(got('same'), 1); });
+await test('ten at once all come out, in order', async () => { for (let i = 0; i < 10; i++) await send(P1, 'n' + i); await until(() => got('n9')); assert.deepEqual(papers.filter((p) => /^n\d$/.test(p.text)).map((p) => p.text), [...Array(10)].map((_, i) => 'n' + i)); });
+await test('a switched off printer: the reason is known, and it prints when it is back', async () => { await new Promise((r) => b.close(r)); const id = uid(); await send(P2, 'late kot', { id, ticket: true }); const x = await until(async () => { const [p] = (await ok('POST', 'prints/state', { ids: [id] })).prints; return p.error && p; }, 20000, 'reason'); assert.match(x.error, /does not answer/); assert.equal(x.done_at, null); b = await open(B); await until(() => got('late kot'), 30000, 'late kot'); await wait(1500); assert.equal(got('late kot'), 1); });
+await test('the program stopped: phones are told, can take the paper back, and it never prints', async () => { run.kill(); await until(async () => !(await on()), 90000, 'off'); const id = uid(); assert.equal((await send(P1, 'taken back', { id })).on, false); assert.deepEqual((await ok('POST', 'prints/state', { ids: [id], cancel: true })).cancelled, [id]); await send(P2, 'waits', { ticket: true }); run = start(); await until(() => got('waits'), 40000, 'waiting ticket'); await wait(1000); assert.equal(got('taken back'), 0); });
+await test('a removed computer gets nothing', async () => { await ok('DELETE', 'stations/' + key.id); assert.equal((await ask('GET', 'print/next', undefined, { authorization: 'Bearer ' + key.token })).status, 401); });
+run.kill(); fs.rmSync(path.dirname(file), { recursive: true, force: true }); console.log(`${good} printing program tests passed`); process.exit();

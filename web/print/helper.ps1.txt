@@ -6,22 +6,21 @@ exit /b
 #>
 # Marhaba printer helper. It lets the restaurant's own web page print without a print window, on any printer of this
 # computer, or on a printer whose address was typed there. It listens only on this computer, and answers only the address below.
+# It also collects prints that phones and tablets of the restaurant left at that address, so they print while no browser is open here.
+# While it runs, this computer does not go to sleep by itself. Closing the lid or switching it off still stops printing.
+# This file holds this computer's own printing key. Do not give the file to others.
 # To remove it: Settings, Printing, "Remove from this computer", or delete "Marhaba printer helper.cmd" from the Startup folder.
 $allowed = '__ORIGIN__'
 $port = 9123
-$version = 2
+$version = 3
+$station = '__STATION__'
+$token = '__TOKEN__'
 $ErrorActionPreference = 'Stop'
-
-# Start with Windows from now on.
-$startup = ''
-if ($self -and $env:APPDATA) {
-  $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\Marhaba printer helper.cmd'
-  if ($self -ne $startup) { try { Copy-Item -LiteralPath $self -Destination $startup -Force } catch { Write-Host 'Could not add it to Startup. Open this file again after each restart.' } }
-}
 
 if (-not ('MarhabaRaw2' -as [type])) { Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.IO; using System.Runtime.InteropServices; using System.Text; using Microsoft.Win32.SafeHandles;
 public static class MarhabaRaw2 {
+  [DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public class DOCINFO { public string name; public string output; public string type; }
   [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool OpenPrinterW(string n, out IntPtr h, IntPtr d);
   [DllImport("winspool.drv", SetLastError = true)] static extern bool ClosePrinter(IntPtr h);
@@ -117,12 +116,41 @@ function Send-Network([string]$hostname, [int]$p, [byte[]]$data) {
   } catch [System.AggregateException] { throw "The printer at $hostname does not answer. Is it switched on?" } finally { $c.Close() }
 }
 
-try { $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $port); $listener.Start() }
-catch { Write-Host 'Marhaba printing is already running. If the page asked for an update, restart this computer once.'; Start-Sleep 8; exit }
-Write-Host "Marhaba printing is ready. Go back to the Marhaba page. Leave this window minimised."
-$going = $true
-while ($going) {
-  $client = $listener.AcceptTcpClient()
+# An older one that still runs is asked to stop, the same way the web page does it.
+function Open-Door { $l = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $port); $l.Start(); return $l }
+$listener = $null
+try { $listener = Open-Door } catch {
+  try { $q = [System.Net.WebRequest]::Create("http://127.0.0.1:$port/remove"); $q.Method = 'POST'; $q.ContentType = 'application/json'; $q.Headers.Add('Origin', $allowed); $q.Timeout = 5000; $b = [Text.Encoding]::ASCII.GetBytes('{}'); $q.ContentLength = $b.Length; $w = $q.GetRequestStream(); $w.Write($b, 0, $b.Length); $w.Close(); $q.GetResponse().Close() } catch { }
+  for ($i = 0; $i -lt 20 -and -not $listener; $i++) { Start-Sleep -Milliseconds 400; try { $listener = Open-Door } catch { } }
+  if (-not $listener) { Write-Host 'Marhaba printing is already running. Restart this computer once to start the new one.'; Start-Sleep 8; exit }
+}
+
+# Start with Windows from now on.
+$startup = ''
+if ($self -and $env:APPDATA) {
+  $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\Marhaba printer helper.cmd'
+  if ($self -ne $startup) { try { Copy-Item -LiteralPath $self -Destination $startup -Force } catch { Write-Host 'Could not add it to Startup. Open this file again after each restart.' } }
+}
+
+# These mean that nothing reached the printer, so it may be tried another way or again.
+$unsent = 'does not answer|not connected|cannot find|is busy'
+function Print-Job($job, [string]$printer) {
+  if ($job.pictures) { Send-Picture $printer $job.pictures ([double]$job.mm); return }
+  $data = [Convert]::FromBase64String($job.data)
+  # A printer that is on USB and on Wi-Fi: USB first, and Wi-Fi only when nothing can have reached it by USB.
+  if ($job.spare) {
+    try {
+      if ($job.usb) { [MarhabaRaw2]::SendUsb($job.usb, $data) }
+      else { $q = Get-CimInstance Win32_Printer -Filter ("Name='" + $printer.Replace('\', '\\').Replace("'", "\'") + "'"); if (-not $q -or $q.WorkOffline) { throw "The printer $printer is not connected" }; [MarhabaRaw2]::Send($printer, $data) }
+      return
+    } catch { $why = Get-Reason $_.Exception; if ($why -notmatch $unsent) { throw }; Write-Host "$why Using Wi-Fi."; Send-Network $job.spare 9100 $data; return }
+  }
+  if ($job.host) { Send-Network $job.host ([int]$job.port) $data } elseif ($job.usb) { [MarhabaRaw2]::SendUsb($job.usb, $data) } else { [MarhabaRaw2]::Send($printer, $data) }
+}
+function Get-Reason($e) { while ($e.InnerException) { $e = $e.InnerException }; return $e.Message }
+
+# The web page on this computer.
+function Serve($client) {
   try {
     $client.ReceiveTimeout = 1500; $stream = $client.GetStream()
     $head = New-Object System.Collections.Generic.List[byte]
@@ -131,20 +159,15 @@ while ($going) {
     $h = @{}; foreach ($l in $lines[1..($lines.Count - 1)]) { $i = $l.IndexOf(':'); if ($i -gt 0) { $h[$l.Substring(0, $i).ToLower()] = $l.Substring($i + 1).Trim() } }
     $status = '200 OK'; $answer = @{ ok = $true }
     if ($h['origin'] -ne $allowed) { $status = '403 Forbidden'; $answer = @{ error = 'Not allowed' } }
-    elseif ($first[0] -eq 'GET' -and $first[1] -eq '/printers') { $answer = Get-Printers }
+    elseif ($first[0] -eq 'GET' -and $first[1] -eq '/printers') { $answer = Get-Printers; $answer.station = $station }
     elseif ($first[0] -eq 'POST' -and @('/print', '/remove') -contains $first[1]) {
       $want = [int]$h['content-length']; if ($want -gt 16000000) { throw 'Too large' }
       $buf = New-Object byte[] $want; $at = 0; while ($at -lt $want) { $r = $stream.Read($buf, $at, $want - $at); if ($r -le 0) { break }; $at += $r }
       try {
         if ($at -lt $want) { throw 'The bill did not arrive completely' }
-        if ($first[1] -eq '/remove') { if ($startup -and (Test-Path -LiteralPath $startup)) { Remove-Item -LiteralPath $startup -Force }; $going = $false }
-        else {
-          $job = [Text.Encoding]::UTF8.GetString($buf) | ConvertFrom-Json
-          if ($job.pictures) { Send-Picture $job.printer $job.pictures ([double]$job.mm) }
-          else { $data = [Convert]::FromBase64String($job.data); if ($job.host) { Send-Network $job.host ([int]$job.port) $data } elseif ($job.usb) { [MarhabaRaw2]::SendUsb($job.usb, $data) } else { [MarhabaRaw2]::Send($job.printer, $data) } }
-        }
-        Write-Host ("{0:HH:mm:ss}  printed" -f (Get-Date))
-      } catch { $status = '500 Error'; $m = $_.Exception; while ($m.InnerException) { $m = $m.InnerException }; $answer = @{ error = $m.Message }; Write-Host $m.Message }
+        if ($first[1] -eq '/remove') { if ($startup -and (Test-Path -LiteralPath $startup)) { Remove-Item -LiteralPath $startup -Force }; $script:going = $false }
+        else { $job = [Text.Encoding]::UTF8.GetString($buf) | ConvertFrom-Json; Print-Job $job $job.printer; Write-Host ("{0:HH:mm:ss}  printed" -f (Get-Date)) }
+      } catch { $status = '500 Error'; $answer = @{ error = (Get-Reason $_.Exception) }; Write-Host $answer.error }
     }
     elseif ($first[0] -ne 'OPTIONS') { $status = '404 Not Found'; $answer = @{ error = 'Not found' } }
     $body = [Text.Encoding]::UTF8.GetBytes(($answer | ConvertTo-Json -Compress -Depth 5))
@@ -152,4 +175,60 @@ while ($going) {
     $o = [Text.Encoding]::ASCII.GetBytes($out); $stream.Write($o, 0, $o.Length); $stream.Write($body, 0, $body.Length); $stream.Flush()
   } catch { Write-Host $_.Exception.Message } finally { $client.Close() }
 }
-$listener.Stop()
+
+# Phones and tablets. The server says "something came" over one quiet connection, and the papers are collected from it.
+Add-Type -AssemblyName System.Net.Http
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
+$web = New-Object System.Net.Http.HttpClient; $web.Timeout = [TimeSpan]::FromSeconds(15); $web.DefaultRequestHeaders.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue ('Bearer', $token)
+$printed = New-Object System.Collections.Generic.List[string]
+function Tell-Done([string]$id, [string]$problem, [bool]$again) {
+  $c = New-Object System.Net.Http.StringContent ((@{ id = $id; error = $problem; again = $again } | ConvertTo-Json -Compress), [Text.Encoding]::UTF8, 'application/json')
+  $null = $web.PostAsync("$allowed/api/print/done", $c).GetAwaiter().GetResult().EnsureSuccessStatusCode()
+}
+# Gives back the seconds until it should look again.
+function Get-Work {
+  for ($k = 0; $k -lt 50; $k++) {
+    $r = $web.GetAsync("$allowed/api/print/next").GetAwaiter().GetResult()
+    if ([int]$r.StatusCode -eq 401) { Write-Host 'This computer was removed from printing for phones. Install printing again to bring it back.'; return 600 }
+    $p = ([Text.Encoding]::UTF8.GetString($r.EnsureSuccessStatusCode().Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()) | ConvertFrom-Json).print
+    if (-not $p) { return 240 }
+    if ($p.skip) { continue }
+    if ($printed.Contains($p.id)) { Tell-Done $p.id '' $false; continue }
+    $problem = ''; $again = $false
+    try {
+      $job = @{ data = $p.data; pictures = $p.pictures; mm = $p.mm; spare = $p.spare }; if ($p.how -eq 'wifi') { $job.host = $p.target; $job.port = $p.port } elseif ($p.how -eq 'cable') { $job.usb = $p.target }
+      Print-Job $job $p.target; $printed.Add($p.id); if ($printed.Count -gt 300) { $printed.RemoveAt(0) }; Write-Host ("{0:HH:mm:ss}  printed for a phone or tablet" -f (Get-Date))
+    } catch { $problem = Get-Reason $_.Exception; $again = $problem -match $unsent; Write-Host $problem; if (-not $again) { $printed.Add($p.id) } }
+    Tell-Done $p.id $problem $again
+    if ($again) { return 12 }
+  }
+  return 1
+}
+$linked = $token.Length -eq 64
+if ($linked) { try { $null = [MarhabaRaw2]::SetThreadExecutionState(2147483649) } catch { } }
+Write-Host 'Marhaba printing is ready. Go back to the Marhaba page. Leave this window minimised and do not close it.'
+$going = $true; $accept = $null; $ws = $null; $dial = $null; $hear = $null; $buf = New-Object byte[] 4096; $seg = New-Object 'System.ArraySegment[byte]' -ArgumentList @(, $buf); $none = [Threading.CancellationToken]::None
+$dialAt = Get-Date; $lookAt = Get-Date; $pingAt = Get-Date; $heard = Get-Date; $quiet = $false
+while ($going) {
+  if (-not $accept) { $accept = $listener.AcceptTcpClientAsync() }
+  if ($linked -and -not $ws -and (Get-Date) -ge $dialAt) {
+    $ws = New-Object System.Net.WebSockets.ClientWebSocket; $ws.Options.SetRequestHeader('Authorization', "Bearer $token"); $dial = $ws.ConnectAsync([Uri]("$allowed/api/print/live" -replace '^http', 'ws'), $none); $heard = Get-Date
+  }
+  $all = @($accept); if ($dial) { $all += $dial } elseif ($hear) { $all += $hear }
+  $null = [Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]$all, 1000)
+  if ($accept.IsCompleted) { $c = $null; try { $c = $accept.Result } catch { }; $accept = $null; if ($c) { Serve $c } }
+  if (-not $linked) { continue }
+  $lost = $false
+  if ($dial -and $dial.IsCompleted) {
+    if ($ws.State -eq 'Open') { $dial = $null; $heard = Get-Date; $lookAt = Get-Date; if ($quiet) { Write-Host 'Connected again.' }; $quiet = $false; $hear = $ws.ReceiveAsync($seg, $none) } else { $lost = $true }
+  }
+  if ($hear -and $hear.IsCompleted) {
+    $m = $null; try { $m = $hear.Result } catch { }
+    if (-not $m -or $ws.State -ne 'Open' -or $m.MessageType -eq 'Close') { $lost = $true }
+    else { $heard = Get-Date; if ([Text.Encoding]::UTF8.GetString($buf, 0, $m.Count) -match 'print') { $lookAt = Get-Date }; $hear = $ws.ReceiveAsync($seg, $none) }
+  }
+  if ($hear -and -not $lost -and (Get-Date) -ge $pingAt) { $pingAt = (Get-Date).AddSeconds(25); try { $null = $ws.SendAsync((New-Object 'System.ArraySegment[byte]' -ArgumentList @(, [Text.Encoding]::ASCII.GetBytes('ping'))), 'Text', $true, $none).Wait(5000) } catch { $lost = $true } }
+  if ($lost -or ((Get-Date) - $heard).TotalSeconds -gt 70) { if (-not $quiet) { Write-Host 'No connection to the restaurant page. Trying again.' }; $quiet = $true; try { $ws.Abort(); $ws.Dispose() } catch { }; $ws = $null; $dial = $null; $hear = $null; $dialAt = (Get-Date).AddSeconds(8) }
+  if ((Get-Date) -ge $lookAt) { $lookAt = (Get-Date).AddSeconds(20); try { $wait = Get-Work; $lookAt = (Get-Date).AddSeconds($wait) } catch { } }
+}
+$listener.Stop(); if ($ws) { try { $ws.Abort() } catch { } }

@@ -1,17 +1,17 @@
 // The printers of this one device, kept in its own browser, and how each is reached.
 import { useSyncExternalStore } from 'react';
-import type { Job, Order } from '../../shared/types';
+import type { Job, Order, Station } from '../../shared/types';
 import type { Settings } from '../../shared/settings';
-import { Offline, post } from '../api';
+import { Offline, Refused, del, post, put, uid } from '../api';
 import { listeners, now, oops, set, toast } from '../store';
 import { type Op, CUT, FEED, KICK, PAPERS, START, draw, raster } from './roll';
 import { receipt, ticket } from './docs';
 import { LOGO } from '../../shared/settings';
 import helper from './helper.ps1.txt?raw';
 
-/** system: the normal print window. windows / wifi: through the small helper program. cable: the helper too, for a USB printer that has no name in Windows. picture: the helper gives a picture to the printer's own Windows driver. usb / serial: straight from the browser. rawbt: the RawBT app on Android. */
-export type How = 'system' | 'windows' | 'cable' | 'picture' | 'wifi' | 'usb' | 'serial' | 'rawbt';
-export interface Printer { id: string; name: string; how: How; paper: string; cut: boolean; drawer: boolean; /** 'receipt' and the kitchen stations it prints for. */ duties: string[]; target: string; port: number }
+/** system: the normal print window. windows / wifi: through the small helper program. cable: the helper too, for a USB printer that has no name in Windows. picture: the helper gives a picture to the printer's own Windows driver. usb / serial: straight from the browser. rawbt: the RawBT app on Android. shared: a printer of the counter computer, used from here through its printing program. */
+export type How = 'system' | 'windows' | 'cable' | 'picture' | 'wifi' | 'usb' | 'serial' | 'rawbt' | 'shared';
+export interface Printer { id: string; name: string; how: How; paper: string; cut: boolean; drawer: boolean; /** 'receipt' and the kitchen stations it prints for. */ duties: string[]; target: string; port: number; /** The Wi-Fi address of a printer that is also on USB. Used when USB fails. */ spare?: string; /** How the counter computer reaches a shared one. */ real?: How }
 const KEY = 'printers';
 export const isAndroid = () => /Android/i.test(navigator.userAgent);
 export const isApple = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
@@ -20,7 +20,7 @@ export const isMobile = () => isAndroid() || isApple();
 const NEEDS: How[] = ['windows', 'wifi', 'cable', 'picture'];
 let list: Printer[] = (() => { try { const all = JSON.parse(localStorage.getItem(KEY) ?? '[]') as Printer[], mine = all.filter((p) => !isMobile() || !NEEDS.includes(p.how)); if (mine.length && mine.length < all.length && !mine.some((p) => p.duties.includes('receipt'))) mine[0] = { ...mine[0], duties: ['receipt', ...mine[0].duties] }; return mine; } catch { return []; } })();
 const hear = new Set<() => void>();
-export function savePrinters(x: Printer[]) { list = x; localStorage.setItem(KEY, JSON.stringify(x)); hear.forEach((f) => f()); void takeWaiting(); }
+export function savePrinters(x: Printer[]) { list = x; localStorage.setItem(KEY, JSON.stringify(x)); hear.forEach((f) => f()); void share(); void takeWaiting(); }
 /** What prints where. A kind of paper goes to one printer only, so nothing comes out twice. */
 export function assign(duty: string, to: string) { savePrinters(list.map((p) => ({ ...p, duties: [...p.duties.filter((d) => d !== duty), ...(p.id === to ? [duty] : [])] }))); }
 /** Printers taken away here are not offered again, until somebody asks to see them. */
@@ -37,11 +37,30 @@ export function removePrinter(p: Printer) {
 }
 export const usePrinters = () => useSyncExternalStore((f) => { hear.add(f); return () => hear.delete(f); }, () => list);
 export const printers = () => list;
+/** The printing program of this very computer, once it has told its number. Its printers are reached directly, not through the server. */
+const STATION = 'station';
+let mine = localStorage.getItem(STATION) ?? '', said = localStorage.getItem('stationSaid') ?? '';
+/** Tells the restaurant which printers this computer has, so phones and tablets can use them while no page is open here. */
+export async function share(id = mine) {
+  if (id !== mine) { const old = mine; mine = id; localStorage.setItem(STATION, id); if (old) void del(`stations/${old}`).catch(() => {}); }
+  if (!mine || isMobile() || !now().start) return;
+  const printers = list.filter((p) => NEEDS.includes(p.how)).map(({ real, ...p }) => p), key = mine + JSON.stringify(printers); if (key === said || (!printers.length && !said.startsWith(mine))) return; // A browser that never had printers must not wipe what another one set up.
+  try { await put(`stations/${mine}`, { printers }); said = key; localStorage.setItem('stationSaid', key); } catch (e) { if (e instanceof Refused && e.status === 404) { mine = ''; localStorage.removeItem(STATION); } /* anything else: the next start tries again */ }
+}
+/** Printers of the counter computers. They print whether or not a page is open there. */
+const shared = (): Printer[] => {
+  const from = now().start?.stations; if (!from || !now().online) return [];
+  // The same objects each time, so papers for one printer are recognised and go together as one job.
+  if (from !== seen || mine !== seenBy) { seen = from; seenBy = mine; others = from.filter((x) => x.id !== mine).flatMap((x) => x.printers.map((p) => ({ ...p, how: 'shared' as const, real: p.how, target: x.id, port: 0 }))); }
+  return others;
+};
+let seen: Station[] | null = null, seenBy = '', others: Printer[] = [];
+export const sharedFor = (duty: string) => shared().find((p) => p.duties.includes(duty));
 /** Kitchen stations this device can print for. The server hands those tickets back to it at once. */
-export const stationsHere = () => [...new Set(list.flatMap((p) => p.duties))].filter((d) => d !== 'receipt');
-export const hasReceipt = () => list.some((p) => p.duties.includes('receipt'));
+export const stationsHere = () => [...new Set([...list, ...shared()].flatMap((p) => p.duties))].filter((d) => d !== 'receipt');
+export const hasReceipt = () => [...list, ...shared()].some((p) => p.duties.includes('receipt'));
 
-export const helperFile = () => new Blob([helper.replace('__ORIGIN__', location.origin).replace(/\r?\n/g, '\r\n')], { type: 'application/octet-stream' });
+export const helperFile = (key: { id: string; token: string }) => new Blob([helper.replace('__ORIGIN__', location.origin).replace('__STATION__', key.id).replace('__TOKEN__', key.token).replace(/\r?\n/g, '\r\n')], { type: 'application/octet-stream' });
 const b64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
 
 async function askHelper(path: string, body?: unknown): Promise<any> {
@@ -52,11 +71,12 @@ async function askHelper(path: string, body?: unknown): Promise<any> {
   const d = await r.json(); if (!r.ok) throw new Error(d.error); return d;
 }
 /** The helper that goes with this page. An older one still prints, but knows fewer printers. */
-export const HELPER = 2;
+export const HELPER = 3;
 export interface Found { how: How; target: string; name: string; about: string }
 /** What the helper sees on this computer: printers with a name in Windows, and USB printers that are plugged in but have none. */
 export async function lookAround(): Promise<{ version: number; found: Found[] }> {
-  const d = await askHelper('/printers'), queues: { name: string; port: string; off: boolean }[] = d.queues ?? d.printers.map((name: string) => ({ name, port: '', off: false }));
+  const d = await askHelper('/printers'); if (d.station) void share(d.station);
+  const queues: { name: string; port: string; off: boolean }[] = d.queues ?? d.printers.map((name: string) => ({ name, port: '', off: false }));
   const real = queues.filter((q) => !/pdf|xps|onenote|fax|anydesk|teamviewer|document writer/i.test(q.name)), byCable = real.filter((q) => /^USB/i.test(q.port) && !q.off).length, usb: { path: string; name: string }[] = d.usb ?? [];
   return { version: d.version ?? 1, found: [
     ...(usb.length > byCable ? usb.map((u) => ({ how: 'cable' as const, target: u.path, name: u.name || 'USB printer', about: 'Plugged in by USB, needs no driver' })) : []),
@@ -150,8 +170,8 @@ export function printOn(p: Printer, papers: Paper[], kick = false): Promise<void
       await askHelper('/print', { printer: p.target, pictures, mm: Math.min(mm, dots / 8) }); return;
     }
     const bytes = await bytesFor(p, papers, large, kick);
-    if (p.how === 'cable') await askHelper('/print', { usb: p.target, data: b64(bytes) });
-    if (p.how === 'windows') await askHelper('/print', { printer: p.target, data: b64(bytes) });
+    if (p.how === 'cable') await askHelper('/print', { usb: p.target, spare: p.spare, data: b64(bytes) });
+    if (p.how === 'windows') await askHelper('/print', { printer: p.target, spare: p.spare, data: b64(bytes) });
     if (p.how === 'wifi') await askHelper('/print', { host: p.target, port: p.port || 9100, data: b64(bytes) });
     if (p.how === 'usb') await toUsb(p, bytes);
     if (p.how === 'serial') await toSerial(p, bytes);
@@ -161,15 +181,50 @@ export function printOn(p: Printer, papers: Paper[], kick = false): Promise<void
 }
 const WINDOW: Printer = { id: 'window', name: 'Print window', how: 'system', paper: '80', cut: true, drawer: false, duties: ['receipt'], target: '', port: 0 };
 /** Each kind of paper has one printer, so nothing comes out twice. */
-const printerFor = (duty: string) => list.find((p) => p.duties.includes(duty)) ?? (duty === 'receipt' ? WINDOW : undefined);
+const printerFor = (duty: string): Printer | undefined => {
+  const own = list.find((p) => p.duties.includes(duty)); if (own && !(isMobile() && own.how === 'system')) return own;
+  return sharedFor(duty) ?? own ?? (duty === 'receipt' ? WINDOW : undefined);
+};
+/** The way this device prints without the counter computer: an app that reaches the printer over Wi-Fi, or its own print window. */
+const byItself = () => list.find((p) => p.how === 'rawbt') ?? list.find((p) => p.how === 'system') ?? WINDOW;
+/** Leaves finished papers for the program on the counter computer. Gives back whether that computer is there. */
+async function toShared(p: Printer, papers: Paper[], large: boolean, kick: boolean): Promise<{ id: string; on: boolean; name: string }> {
+  const id = uid(), { mm, dots } = PAPERS[p.paper] ?? PAPERS[80], ticket = papers.every((x) => x.duty !== 'receipt');
+  const paper = p.real === 'picture' ? { pictures: (await Promise.all(papers.map((x) => draw(x.ops, dots, large, 2)))).map((c) => c.toDataURL('image/png').split(',')[1]), mm: Math.min(mm, dots / 8) } : { data: b64(await bytesFor(p, papers, large, kick)) };
+  const go = () => post('prints', { id, station: p.target, printer: p.id, ticket, ...paper });
+  // An answer that got lost: the same paper is sent again under the same number, so it still prints once.
+  return { ...(await go().catch(async (e) => { if (!(e instanceof Offline)) throw e; await new Promise((r) => setTimeout(r, 1500)); return go(); })), id };
+}
+/** Takes papers back before they are printed another way. Only what nobody collected yet comes back, so nothing prints twice. */
+const takeBack = async (ids: string[]): Promise<string[]> => (await post('prints/state', { ids, cancel: true })).cancelled;
+/** Looks whether it really came out, and offers another way when it did not. */
+function follow(id: string, papers: Paper[], after = [2500, 5000, 9000]) {
+  const [ms, ...rest] = after;
+  setTimeout(() => void post('prints/state', { ids: [id] }).then(({ prints: [x] }) => {
+    if (!x || (x.done_at && !x.error) || x.error === 'cancelled') return;
+    if (x.done_at) return toast(`${x.error}. Check the paper before you print it again.`, true);
+    if (!x.error && rest.length) return follow(id, papers, rest);
+    toast(x.error ? `${x.error}. It prints as soon as the printer is back.` : 'The counter computer has not printed this yet.', true, { label: 'Print here', run: () => void takeBack([id]).then((l) => { if (l.length) return printOn(byItself(), papers); toast('It is printing now'); }).catch(oops) });
+  }, () => {}), ms);
+}
 /** Sends each paper to its printer. Bills without a printer go to the print window. Says which duties worked. */
 async function deliver(papers: Paper[], kick: boolean): Promise<Set<string>> {
-  const ok = new Set<string>(), groups = new Map<Printer, Paper[]>(), box = kick ? list.find((x) => x.drawer && !['system', 'picture'].includes(x.how)) : undefined;
+  const ok = new Set<string>(), groups = new Map<Printer, Paper[]>(), box = kick ? [...list, ...shared()].find((x) => x.drawer && !['system', 'picture'].includes(x.real ?? x.how)) : undefined;
   if (box) groups.set(box, []);
   for (const x of papers) { const p = printerFor(x.duty); if (p) groups.set(p, [...(groups.get(p) ?? []), x]); }
+  const good = (l: Paper[]) => l.forEach((x) => [x.duty, ...(x.also ?? [])].forEach((d) => ok.add(d))), off: { id: string; mine: Paper[] }[] = [], large = now().start?.settings.receipt.font === 'large'; let away = '';
   await Promise.all([...groups].map(async ([p, mine]) => {
-    try { await printOn(p, mine, p === box); mine.forEach((x) => [x.duty, ...(x.also ?? [])].forEach((d) => ok.add(d))); } catch (e) { toast((e as Error).message, true, { label: 'Try again', run: () => void printOn(p, mine).catch(oops) }); }
+    try {
+      if (p.how !== 'shared') await printOn(p, mine, p === box);
+      else { const r = await toShared(p, mine, large, p === box); if (r.on) { if (mine.length) follow(r.id, mine); } else { away = r.name; off.push({ id: r.id, mine }); } }
+      good(mine);
+    } catch (e) { toast((e as Error).message, true, { label: 'Try again', run: () => void deliver(mine, p === box) }); }
   }));
+  if (off.length) {
+    const here = () => takeBack(off.map((x) => x.id)).then((l) => { const papers = off.filter((x) => l.includes(x.id)).flatMap((x) => x.mine); if (papers.length) return printOn(byItself(), papers); });
+    if (byItself().how === 'rawbt') { toast(`${away} is off, so this device prints by itself`); await here().catch(oops); }
+    else if (off.some((x) => x.mine.length)) toast(`${away} is off or has no internet. Switch it on and it prints, or print from this device.`, true, { label: 'Print here', run: () => void here().catch(oops) });
+  }
   return ok;
 }
 const times = (n: number, make: (copy: string) => Paper) => Array.from({ length: n }, (_, i) => make(i ? String(i + 1) : ''));
@@ -225,7 +280,7 @@ async function finish(jobs: Job[], ok: boolean, tries = 0): Promise<void> {
   const ids = jobs.map((j) => j.id).filter(Boolean); if (!ids.length) return;
   try { const r = await post('jobs/end', { ids, ok }), st = now().start; if (st) set({ start: { ...st, waiting: r.waiting } }); } catch (e) { if (e instanceof Offline && ok && tries < 5) setTimeout(() => void finish(jobs, ok, tries + 1), 3000); }
 }
-export const openDrawer = async () => { const p = list.find((x) => x.drawer && x.how !== 'system'); if (!p) throw new Error('No printer on this device is set to open the drawer. Look in Settings, Printing.'); await printOn(p, [], true); };
+export const openDrawer = async () => { const p = [...list, ...shared()].find((x) => x.drawer && !['system', 'picture'].includes(x.real ?? x.how)); if (!p) throw new Error('No printer on this device is set to open the drawer. Look in Settings, Printing.'); if (p.how !== 'shared') return printOn(p, [], true); const r = await toShared(p, [], false, true); if (!r.on) { await takeBack([r.id]); throw new Error(`${r.name} is off, so the drawer cannot open from here`); } };
 export async function printReceipt(o: Order, again: boolean) {
   const s = now().start!.settings, n = s.kitchen.ask_copies && askFor ? (await new Promise<Copies>((done) => askFor!({ bill: 1, ticket: null, done }))).bill : 1;
   if (n && byCounter(o) && o.status === 'paid') await atCounter(o, again ? 'receipt' : 'sale', n); else if (n) await deliver(receiptPapers(o, s, n, again), false);
@@ -240,13 +295,13 @@ export const printOps = (ops: Op[]) => deliver([{ duty: 'receipt', ops }], false
 
 /** Prints what other devices ordered: a waiter's tickets, a bill asked for at the table. */
 let taking = false, more = false;
-export async function takeWaiting(): Promise<void> {
+export async function takeWaiting(all = false): Promise<void> {
   // A phone's print window needs a tap, so it only prints that phone's own sales and never what others ordered.
-  const stations = [...new Set(list.filter((p) => !(isMobile() && p.how === 'system')).flatMap((p) => p.duties))];
+  const stations = [...new Set([...list, ...(all ? shared() : [])].filter((p) => !(isMobile() && p.how === 'system')).flatMap((p) => p.duties))];
   if (!stations.length || !now().start || now().door) return;
   if (taking) { more = true; return; }
   taking = true;
   try { const jobs: Job[] = await post('jobs/take', { stations }); { const fresh = jobs.filter((j) => !held.has(j.id)); if (fresh.length) void printAll(fresh, null, false, true).catch(oops); } } catch (e) { if (!(e instanceof Offline)) oops(e); } finally { taking = false; if (more) { more = false; void takeWaiting(); } }
 }
 listeners.jobs = () => void takeWaiting();
-setInterval(() => { if (now().start?.waiting) void takeWaiting(); }, 30000);
+setInterval(() => { if (now().start?.waiting) void takeWaiting(true); }, 30000);

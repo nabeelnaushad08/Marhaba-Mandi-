@@ -9,12 +9,12 @@ const url = process.argv[2], out = process.argv[3] ?? '.wrangler/pictures', P = 
 fs.mkdirSync(out, { recursive: true });
 
 // The pretend printer helper: keeps what it was asked to print.
-const prints = []; let helperOff = false, slow = 0;
+const prints = []; let helperOff = false, slow = 0, station, token;
 const helper = http.createServer(async (q, r) => {
   const parts = []; for await (const p of q) parts.push(p); if (helperOff) { q.socket.destroy(); return; }
   r.writeHead(200, { 'access-control-allow-origin': url, 'access-control-allow-headers': 'content-type', 'access-control-allow-private-network': 'true', 'content-type': 'application/json' });
   if (q.url === '/print' && q.method === 'POST') { const j = JSON.parse(Buffer.concat(parts)); prints.push({ at: Date.now(), to: j.printer ?? j.usb ?? j.host, pictures: j.pictures, mm: j.mm, bytes: Buffer.from(j.data ?? '', 'base64') }); if (slow) await new Promise((ok) => setTimeout(ok, slow)); }
-  r.end(JSON.stringify(q.url === '/printers' ? { version: 2, printers: ['XP-80C', 'Microsoft Print to PDF'], queues: [{ name: 'Microsoft Print to PDF', port: 'PORTPROMPT:', off: false }, { name: 'XP-80C', port: 'USB001', off: false }], usb: [{ path: '\\\\?\\usb#vid_0416', name: 'XPRINTER XP-80C' }, { path: '\\\\?\\usb#vid_0483', name: 'NoName POS-58' }] } : { ok: true }));
+  r.end(JSON.stringify(q.url === '/printers' ? { version: station ? 3 : 2, station, printers: ['XP-80C', 'Microsoft Print to PDF'], queues: [{ name: 'Microsoft Print to PDF', port: 'PORTPROMPT:', off: false }, { name: 'XP-80C', port: 'USB001', off: false }], usb: [{ path: '\\\\?\\usb#vid_0416', name: 'XPRINTER XP-80C' }, { path: '\\\\?\\usb#vid_0483', name: 'NoName POS-58' }] } : { ok: true }));
 }).listen(9123, '127.0.0.1');
 /** Reads the printer language back: pictures, cuts, drawer. Fails on anything a printer would not know. */
 function read(b) {
@@ -35,7 +35,7 @@ function read(b) {
 async function picture(page, wide, file) { const w = wide / 8, h = page.length / w, px = Buffer.alloc(wide * h, 255); for (let y = 0; y < h; y++) for (let x = 0; x < wide; x++) if (page[y * w + (x >> 3)] & (0x80 >> (x & 7))) px[y * wide + x] = 0; await sharp(px, { raw: { width: wide, height: h, channels: 1 } }).png().toFile(file); }
 
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--disable-features=LocalNetworkAccessChecks'] });
-const errors = [];
+const errors = []; let installed;
 async function person(name, width, height, more = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, ...(more.isMobile ? {} : { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36' }), ...more }), page = await ctx.newPage(); page.setDefaultTimeout(9000);
   page.on('pageerror', (e) => errors.push(`${name}: ${e.message}`)); page.on('console', (m) => { if (m.type() === 'error' && !/401|403|409|ERR_INTERNET|Failed to load|WebSocket/.test(m.text())) errors.push(`${name}: ${m.text()}`); });
@@ -67,7 +67,7 @@ async function letIn(page, device, name, pin) {
 }
 await step('let tablets in', async () => { await letIn(wait, 'Waiter tablet 1', 'Rizwan', '1470'); await letIn(cook, 'Kitchen screen', 'Farook', '3690'); await cook.getByText('Kitchen').first().waitFor(); });
 await step('add the printer', async () => {
-  helperOff = true; await boss.goto(url + '/settings/printing'); await boss.getByRole('button', { name: 'Install printing' }).waitFor(); const file = boss.waitForEvent('download'); await boss.tap1('Install printing'); const cmd = fs.readFileSync(await (await file).path(), 'utf8'); assert.ok(cmd.includes(`$allowed = '${url}'`)); await boss.shot('05-install'); helperOff = false;
+  helperOff = true; await boss.goto(url + '/settings/printing'); await boss.getByRole('button', { name: 'Install printing' }).waitFor(); const file = boss.waitForEvent('download'); await boss.tap1('Install printing'); const cmd = fs.readFileSync(await (await file).path(), 'utf8'); assert.ok(cmd.includes(`$allowed = '${url}'`)); token = /^\$token = '([0-9a-f]{64})'$/m.exec(cmd)[1]; const sid = /^\$station = '([\w-]+)'$/m.exec(cmd)[1]; installed = sid; await boss.shot('05-install'); helperOff = false;
   await boss.getByText('Found on this computer').waitFor(); assert.equal(await boss.getByText('Microsoft Print to PDF').count(), 0); await boss.shot('05-found'); await boss.locator('.list button', { hasText: 'Plugged in by USB' }).last().click(); await boss.shot('05-printer');
   await boss.tap1('Test print'); await boss.waitForTimeout(800); const p = read(prints.at(-1).bytes); assert.deepEqual([p.kicks, p.cuts], [2, 2]); assert.ok(p.wide > 500 && p.wide <= 576, `paper used ${p.wide}`); await picture(p.pages[0], 576, `${out}/print-test.png`);
   await boss.getByText('Did a bill and a kitchen ticket come out right?').waitFor(); await boss.tap1('Save printer'); await boss.locator('.card .card', { hasText: 'Opens the drawer' }).waitFor(); await boss.shot('06-printing');
@@ -216,6 +216,20 @@ await step('on a phone', async () => {
   for (const p of ['reports', 'sell', 'tables', 'menu', 'settings', 'customers', 'settings/money']) { await ph.goto(`${url}/${p}`); await ph.waitForTimeout(600); await ph.shot('40-phone-' + p.replace('/', '-')); }
   await ph.goto(url + '/sell'); await ph.fill1('Search dishes', 'mint'); await ph.locator('.dish').first().click(); if (await ph.locator('.sheet').count()) { await ph.shot('41-phone-choose'); await ph.locator('.portions .opt').first().click().catch(() => {}); await ph.locator('.sheet .main-btn').click(); } await ph.locator('.bill-bar').click(); await ph.shot('42-phone-bill'); await ph.locator('.bill').getByRole('button', { name: /^Pay/ }).click(); await ph.shot('43-phone-pay');
   const t = await boss.evaluate(async () => { const b = (await (await fetch('/api/bills')).json()).at(-1); return (await (await fetch('/api/orders/' + b.id)).json()).order.token; }); await ph.goto(`${url}/r/${t}`); await ph.waitForTimeout(700); await ph.shot('44-phone-customer-bill');
+});
+await step('phones print while no browser is open at the counter, and say so when the computer is off', async () => {
+  station = installed; const pc = await person('counter', 1280, 800, { storageState: await boss.context().storageState() }); await pc.goto(url + '/settings/printing'); await pc.getByText('Printers for all devices').waitFor(); await pc.shot('47-stations-off'); const names = await pc.evaluate(() => JSON.parse(localStorage.printers).map((p) => p.how)); assert.ok(names.length);
+  const got = [], auth = { authorization: 'Bearer ' + token }, work = async () => { for (;;) { const { print: p } = await (await fetch(url + '/api/print/next', { headers: auth })).json(); if (!p) return; got.push({ ...p, at: Date.now() }); await fetch(url + '/api/print/done', { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ id: p.id }) }); } };
+  const live = new WebSocket(url.replace('http', 'ws') + '/api/print/live', { headers: auth }); live.onmessage = () => void work(); await new Promise((ok, no) => { live.onopen = ok; live.onerror = no; });
+  await pc.reload(); await pc.locator('.tag.green', { hasText: 'Ready' }).waitFor(); await pc.getByText('Printers for all devices').scrollIntoViewIfNeeded(); await pc.shot('48-stations');
+  const state = await boss.context().storageState(); state.origins.forEach((o) => { o.localStorage = o.localStorage.filter((x) => !/^(printers|station|stationSaid)$|draft|held/.test(x.name)); });
+  const ph = await person('phone at the table', 390, 844, { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36', storageState: state, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  for (const c of browser.contexts()) if (c !== ph.context()) for (const p of c.pages()) await p.goto('about:blank'); // Nobody has the system open but this phone.
+  await ph.goto(url + '/sell'); await ph.evaluate(async () => { if (!(await (await fetch('/api/till')).json()).now) await fetch('/api/till/open', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), float: 0 }) }); }); await ph.waitForTimeout(500);
+  const before = prints.length, sell = async () => { await ph.goto(url + '/sell'); await ph.fill1('Search dishes', 'mint'); await ph.locator('.dish').first().click(); if (await ph.locator('.sheet').count()) { await ph.locator('.portions .opt').first().click().catch(() => {}); await ph.locator('.sheet .main-btn').click(); } await ph.locator('.bill-bar').click(); await ph.locator('.bill').getByRole('button', { name: /^Pay/ }).click(); await ph.locator('.sheet').getByRole('button', { name: /^Exact/ }).click(); const t = Date.now(); await ph.locator('.sheet').getByRole('button', { name: /print/i }).first().click(); return t; };
+  const t = await sell(); for (let i = 0; i < 80 && !got.length; i++) await ph.waitForTimeout(100); await ph.waitForTimeout(3500); const pages = got.map((p) => read(Buffer.from(p.data, 'base64'))); assert.equal(got.length, 1, 'bill, kitchen ticket and drawer go together'); console.log(`phone sale reached the counter program after ${got[0].at - t} ms, ${got.length} job(s), ${pages.map((p) => p.pages.length)} papers`);
+  assert.equal(pages.flatMap((p) => p.pages).length, 2, 'one bill and one kitchen ticket'); assert.equal(prints.length, before); await ph.goto(url + '/settings/printing'); await ph.getByText('Nothing to set up on this phone').waitFor(); await ph.shot('49-phone-printing');
+  live.close(); await ph.waitForTimeout(500); const n0 = got.length; await sell(); await ph.getByText('is off or has no internet').first().waitFor(); await ph.shot('50-computer-off'); await ph.getByRole('button', { name: 'Print here' }).first().click(); await ph.waitForTimeout(1500); await work(); assert.equal(got.length, n0, 'printed here, so not at the counter too');
 });
 if (errors.length) { console.log([...new Set(errors)].join('\n')); process.exitCode = 1; }
 console.log(`${n} steps passed, pictures in ${out}`); await browser.close(); helper.close(); P.stop(); process.exit();

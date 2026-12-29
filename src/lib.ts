@@ -86,5 +86,5 @@ export function sameText(a: string, b: string) {
 export type News = { t: 'order'; order: unknown; waiting: number } | { t: 'jobs' } | { t: 'start' } | { t: 'till' } | { t: 'trips' };
 /** Riders hear only that something changed. They never get other people's orders. */
 export const seesOrders = (u: User) => (['order', 'pay', 'kitchen', 'reports', 'online'] as Perm[]).some((p) => u.perms.includes(p));
-export const floor = (env: AppEnv) => env.FLOOR.get(env.FLOOR.idFromName('floor')) as unknown as { fetch: (u: string, i: RequestInit) => Promise<Response>; tell: (m: string, little: boolean) => Promise<void>; drop: (user: string) => Promise<void> };
+export const floor = (env: AppEnv) => env.FLOOR.get(env.FLOOR.idFromName('floor')) as unknown as { fetch: (u: string, i: RequestInit) => Promise<Response>; tell: (m: string, little: boolean) => Promise<void>; drop: (user: string) => Promise<void>; poke: (station: string) => Promise<boolean>; awake: (stations: string[]) => Promise<string[]> };
 export const tell = (c: { env: AppEnv; later: Ctx['later'] }, n: News) => c.later(floor(c.env).tell(JSON.stringify(n), n.t === 'trips' || n.t === 'start').catch((e) => console.error('Request failed floor', e)));

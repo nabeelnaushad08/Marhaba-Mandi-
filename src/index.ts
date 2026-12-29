@@ -11,15 +11,16 @@ import * as wa from './whatsapp';
 import * as bk from './backup';
 import * as web from './online';
 import { listen } from './floor';
+import * as prints from './prints';
 export { Floor } from './floor';
 
 async function start(c: Ctx): Promise<Start> {
   // A rider's phone gets no menu costs, no orders and no customers.
-  if (web.little(c)) { const s = await settings(c.env); return { user: c.user, settings: s, categories: [], items: [], groups: [], offers: [], tables: [], orders: [], shift: null, reservations: [], waiting: 0, at: Date.now() }; }
-  const [s, m, tables, open, shift, reservations, waiting] = await Promise.all([settings(c.env), menu(c.env), all(c.env, 'SELECT * FROM dining_tables WHERE active = 1 ORDER BY sort'), orders.active(c.env), money.openShift(c.env), people.upcoming(c.env), orders.waiting(c.env)]);
+  if (web.little(c)) { const s = await settings(c.env); return { user: c.user, settings: s, categories: [], items: [], groups: [], offers: [], tables: [], orders: [], shift: null, reservations: [], waiting: 0, at: Date.now(), stations: [] }; }
+  const [s, m, tables, open, shift, reservations, waiting, stations] = await Promise.all([settings(c.env), menu(c.env), all(c.env, 'SELECT * FROM dining_tables WHERE active = 1 ORDER BY sort'), orders.active(c.env), money.openShift(c.env), people.upcoming(c.env), orders.waiting(c.env), prints.stations(c.env)]);
   // What a dish costs to make is for people who may see profit.
   const items = c.user.perms.includes('menu') || c.user.perms.includes('reports') ? m.items : m.items.map((i) => ({ ...i, portions: i.portions.map(({ cost, ...p }) => p) }));
-  return { user: c.user, settings: s, ...m, items, tables, orders: open, shift, reservations, waiting, at: Date.now() };
+  return { user: c.user, settings: s, ...m, items, tables, orders: open, shift, reservations, waiting, at: Date.now(), stations };
 }
 
 type Handler = (c: Ctx) => Promise<unknown>;
@@ -30,6 +31,7 @@ const ROUTES: [method: string, path: string, who: Perm | Perm[] | '', run: Handl
   ['POST', 'orders/:id/cancel', 'order', orders.cancelLines], ['POST', 'orders/:id/pay', 'pay', orders.pay], ['POST', 'orders/:id/refund', 'pay', orders.refund], ['POST', 'orders/:id/split', 'order', orders.split],
   ['POST', 'orders/:id/join', 'order', orders.join], ['POST', 'orders/:id/print', 'order', orders.printBill], ['POST', 'tickets/:id', '', orders.ticket],
   ['POST', 'jobs/take', '', orders.takeJobs], ['POST', 'jobs/end', '', orders.endJobs], ['POST', 'jobs/left', '', orders.leftJobs], ['POST', 'orders/:id/reopen', 'order', orders.reopen], ['POST', 'orders/:id/payments', 'pay', orders.changePayments], ['GET', 'orders/:id/history', ['pay', 'reports'], orders.story],
+  ['GET', 'stations', '', prints.list], ['POST', 'stations', '', prints.add], ['PUT', 'stations/:id', '', prints.setPrinters], ['DELETE', 'stations/:id', '', prints.remove], ['POST', 'prints', ['order', 'pay', 'online'], prints.send], ['POST', 'prints/state', ['order', 'pay', 'online'], prints.state],
   ['POST', 'numbers', 'settings', nextNumber], ['GET', 'bills', ['pay', 'reports'], orders.bills],
   ['GET', 'till', 'till', money.till], ['GET', 'till/:id', 'till', money.shift], ['POST', 'till/open', 'till', money.openTill], ['POST', 'till/move', 'till', money.moveCash], ['POST', 'till/close', 'till', money.closeTill],
   ['GET', 'expenses', 'expenses', money.expenses], ['POST', 'expenses', 'expenses', money.addExpense], ['DELETE', 'expenses/:id', 'reports', money.removeExpense], ['GET', 'report', 'reports', money.report],
@@ -51,6 +53,7 @@ const TABLE = ROUTES.map(([method, path, who, run]) => ({ method, who, run, re: 
 
 async function api(req: Request, env: AppEnv, url: URL, ctx: ExecutionContext): Promise<Response> {
   const path = url.pathname.slice(5), change = req.method !== 'GET';
+  if (path.startsWith('print/')) return prints.program(req, env, path);
   // Another website cannot make a signed-in browser change anything here.
   if (change && req.headers.get('origin') !== url.origin) throw new HttpError(403, 'Request refused');
   if (path === 'health') return Response.json({ ok: true });
