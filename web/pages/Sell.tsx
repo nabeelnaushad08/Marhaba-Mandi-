@@ -115,7 +115,7 @@ function Bill({ edit, show, hide }: { edit: (p: DraftPick) => void; show: boolea
     {box === 'guest' && <Guest type={d.type} value={d} save={(x) => { setDraft(x); open(null); }} close={() => open(null)} />}
     {box === 'discount' && <Discount value={d.manual} reason={d.manual_reason} net={t.subtotal - t.offerTotal} save={(manual, manual_reason) => { setDraft({ manual, manual_reason }); open(null); }} close={() => open(null)} />}
     {box === 'note' && <Note value={d.note} save={(note) => { setDraft({ note }); open(null); }} close={() => open(null)} />}
-    {box === 'pay' && <Pay draft={d} close={() => open(null)} done={() => { hide(); setDraft(fresh()); }} />}
+    {box === 'pay' && <Pay draft={d} close={() => open(null)} done={() => { open(null); hide(); setDraft(fresh()); }} />}
   </aside>;
 }
 

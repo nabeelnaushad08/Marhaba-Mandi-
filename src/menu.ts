@@ -130,8 +130,7 @@ export async function saveSettings(c: Ctx) {
     if (!stations.length) throw new HttpError(400, 'Keep at least one kitchen station');
     const used = await all(c.env, 'SELECT DISTINCT station FROM items WHERE active = 1');
     if (used.some((u) => !stations.some((k) => k.id === u.station))) throw new HttpError(400, 'Some dishes are still made at the station you removed. Change them in Menu first.');
-    now.kitchen = { stations, ticket_copies: strs(x.ticket_copies, 'Kitchen copies', 5, 30), receipt_copies: strs(x.receipt_copies, 'Bill copies', 5, 30), print_tickets: !!x.print_tickets, use_screen: x.use_screen !== false, late_minutes: int(x.late_minutes, 'Minutes', 1, 240) };
-    if (!now.kitchen.ticket_copies.length || !now.kitchen.receipt_copies.length) throw new HttpError(400, 'Keep at least one copy');
+    now.kitchen = { stations, ticket_count: int(x.ticket_count ?? 1, 'Copies of the kitchen ticket', 1, 5), bill_count: int(x.bill_count ?? 1, 'Copies of the bill', 1, 5), print_bill: x.print_bill !== false, ask_copies: !!x.ask_copies, split_tickets: !!x.split_tickets, print_tickets: !!x.print_tickets, use_screen: x.use_screen !== false, late_minutes: int(x.late_minutes, 'Minutes', 1, 240) };
   }
   if (b.messages) { if (!can(c, 'messages')) throw new HttpError(403, 'You are not allowed to do this'); now.messages = { receipt_text: S(b.messages.receipt_text, 'Message', 600, true), auto_receipt: !!b.messages.auto_receipt }; }
   if (b.online) now.online = onlineFrom(b.online, now);

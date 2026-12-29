@@ -5,7 +5,7 @@ import { notes, owing, phone, rs, showPhone } from '../../shared/calc';
 import type { Job, Order } from '../../shared/types';
 import { Offline, Refused, post, uid } from '../api';
 import { type Draft, can, go, now, oops, orderBody, putOrder, reckon, refresh, sellOffline, set, toast, useStart } from '../store';
-import { printAll, printReceipt, stationsHere } from '../print/printers';
+import { printAll, printReceipt, printTicketAgain, stationsHere } from '../print/printers';
 import { Act, Money, Pad, Seg, Sheet, Text, withApproval } from '../ui';
 import { Ways } from './Correct';
 
@@ -23,10 +23,10 @@ export function Pay(p: PayProps) {
 }
 /** Closes a bill on which nothing is left to pay, or too much was paid. */
 function Settle({ order: o, close, done }: PayProps & { order: Order }) {
-  const back = Math.max(0, -owing(o)), [method, set1] = useState(o.payments.find((p) => p.amount > 0)?.method ?? 'cash'), [paid, setPaid] = useState<{ o: Order; back: number } | null>(null), [till, guard] = useTill();
+  const back = Math.max(0, -owing(o)), [method, set1] = useState(o.payments.find((p) => p.amount > 0)?.method ?? 'cash'), [paid, setPaid] = useState<{ o: Order; back: number } | null>(null), [till, guard] = useTill(), k = useStart().settings.kitchen, prints = k.print_bill || k.ask_copies;
   if (paid) return <Done order={paid.o} back={paid.back} close={done} tel={o.customer_phone} name={o.customer_name} />;
   if (till) return till;
-  return <Sheet title={`Finish bill ${o.number}`} onClose={close} foot={<Act className="go lg grow" run={() => guard(async () => { const r = await post(`orders/${o.id}/pay`, { payments: [], expect: o.total, ...(back ? { give_back: { id: uid(), method } } : {}) }); putOrder(r.order); setPaid({ o: r.order, back }); void printAll([], r.order, !!back && method === 'cash').catch(oops); })}><Check size={22} />{back ? `Give back ${rs(back)} and print` : 'Finish and print the bill'}</Act>}>
+  return <Sheet title={`Finish bill ${o.number}`} onClose={close} foot={<Act className="go lg grow" run={() => guard(async () => { const r = await post(`orders/${o.id}/pay`, { payments: [], expect: o.total, ...(back ? { give_back: { id: uid(), method } } : {}) }); putOrder(r.order); setPaid({ o: r.order, back }); void printAll([], r.order, !!back && method === 'cash').catch(oops); })}><Check size={22} />{back ? `Give back ${rs(back)}${prints ? ' and print' : ''}` : prints ? 'Finish and print the bill' : 'Finish'}</Act>}>
     <div className="col gap6">{o.was !== null && <div className="sum"><span>Total before</span><span>{rs(o.was)}</span></div>}<div className="sum"><span>Total now</span><b>{rs(o.total)}</b></div><div className="sum"><span>Already paid</span><span>{rs(o.paid - o.refunded)}</span></div></div>
     <div className="due"><span>{back ? 'Give back to the customer' : 'Nothing left to pay'}</span><b>{rs(back)}</b></div>
     {!!back && <Ways value={method} set={set1} />}</Sheet>;
@@ -61,7 +61,7 @@ function Take({ draft, order, close, done }: PayProps) {
     setBack(payments.reduce((n, p) => n + Math.max(0, p.given - p.amount), 0)); setPaid(r.order); void printAll(r.jobs ?? [], r.order, cash).catch(oops);
   };
   if (needTill) return <OpenTill close={() => setNeedTill(false)} />;
-  return <Sheet wide title={order ? `Pay order ${order.no}` : 'Take payment'} onClose={close} foot={<Act className="go lg grow" disabled={method === 'cash' ? given <= 0 && left > 0 : now1 <= 0 && left > 0} run={finish}><Check size={22} />{enough ? 'Finish and print the bill' : method === 'cash' && !now1 ? 'Enter the cash you got' : `Take ${rs(now1)}, then ${rs(left - now1)} more`}</Act>}>
+  return <Sheet wide title={order ? `Pay order ${order.no}` : 'Take payment'} onClose={close} foot={<Act className="go lg grow" disabled={method === 'cash' ? given <= 0 && left > 0 : now1 <= 0 && left > 0} run={finish}><Check size={22} />{enough ? (s.settings.kitchen.print_bill || s.settings.kitchen.ask_copies ? 'Finish and print the bill' : 'Finish') : method === 'cash' && !now1 ? 'Enter the cash you got' : `Take ${rs(now1)}, then ${rs(left - now1)} more`}</Act>}>
     <div className="payment"><div className="col gap20">
       <div className="due"><span>{parts.length ? 'Still to pay' : 'To pay'}</span><b>{rs(left)}</b></div>
       {!!parts.length && <div className="chips">{parts.map((p) => <span key={p.id} className="tag green">{methods.find((m) => m.id === p.method)?.name} {rs(p.amount)}</span>)}</div>}
@@ -85,10 +85,10 @@ export function OpenTill({ close }: { close: () => void }) {
 export const waLink = (to: string, text: string) => `https://wa.me/${to}?text=${encodeURIComponent(text)}`;
 export function billText(o: Order) { const s = now().start!.settings; return s.messages.receipt_text.replaceAll('{name}', o.customer_name || 'friend').replaceAll('{shop}', s.shop.name).replaceAll('{bill}', o.number).replaceAll('{total}', rs(o.total)).replaceAll('{link}', o.token ? `${location.origin}/r/${o.token}` : ''); }
 function Done({ order: o, back, close, tel, name }: { order: Order; back: number; close: () => void; tel: string; name: string }) {
-  const to = phone(tel), offline = !o.token;
+  const to = phone(tel), offline = !o.token, k = useStart().settings.kitchen;
   return <Sheet title="Sale complete" onClose={close} foot={<button className="btn main-btn lg grow" autoFocus onClick={close}>Next customer</button>}>
     <div className="done"><span className="tag" style={{ fontSize: 16 }}>Order {o.no}</span>{back ? <><span className="big">Give back</span><span className="give">{rs(back)}</span></> : <><span className="big">Nothing to give back</span><span className="give">{rs(o.total)}</span></>}<span className="soft">Bill {o.number}{back ? `, total ${rs(o.total)}` : ' is paid'}</span>{offline && <span className="tag amber" style={{ whiteSpace: 'normal' }}>Saved on this device. It goes to the system when the internet is back.</span>}</div>
-    <div className="two"><Act run={() => printReceipt(o, true)}><Printer size={19} />Print again</Act>{to && !offline ? <a className="btn" href={waLink(to, billText({ ...o, customer_name: name }))} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}><MessageCircle size={19} />Send on WhatsApp</a> : <button className="btn" disabled title="Needs the customer's phone number"><MessageCircle size={19} />Send on WhatsApp</button>}</div>
+    <div className="two"><Act run={() => printReceipt(o, k.print_bill)}><Printer size={19} />{k.print_bill ? 'Print the bill again' : 'Print the bill'}</Act>{k.print_tickets && !!o.tickets.length && <Act run={() => printTicketAgain(o)}><Printer size={19} />Print the KOT again</Act>}{to && !offline ? <a className="btn" href={waLink(to, billText({ ...o, customer_name: name }))} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}><MessageCircle size={19} />Send on WhatsApp</a> : <button className="btn" disabled title="Needs the customer's phone number"><MessageCircle size={19} />Send on WhatsApp</button>}</div>
     {!offline && can('pay') && <button className="btn plain sm" style={{ alignSelf: 'center' }} onClick={() => { close(); go(`/bills?open=${o.id}`); }}>Something wrong? Correct this bill</button>}
   </Sheet>;
 }

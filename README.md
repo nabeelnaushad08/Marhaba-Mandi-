@@ -51,7 +51,8 @@ Later changes go online with `npm run deploy`.
 
 Settings, Printing. Each device has its own printers, and sends 80, 76, 58 or 44 mm.
 
-- **Windows:** download the printer helper there, open it once, then choose any installed USB printer, or type the address of a Wi-Fi printer.
+- **Windows:** press Install printing, open the file once, then tap the printer in the list. USB printers work without the maker's driver. Office printers, and brands with their own language, print through their Windows driver. For a Wi-Fi printer, type its address.
+- **How many print:** one bill and one kitchen ticket. The same page sets more copies, asks each time, or prints one ticket for each place in the kitchen.
 - **Android:** install RawBT and connect the printer in it.
 - **Mac, Chromebook, some Android:** USB straight from Chrome.
 - **Anything else:** the normal print window. This one cannot open the cash drawer.

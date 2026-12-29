@@ -8,8 +8,8 @@ import { type Op, CUT, FEED, KICK, PAPERS, START, draw, raster } from './roll';
 import { receipt, ticket } from './docs';
 import helper from './helper.ps1.txt?raw';
 
-/** system: the normal print window. windows / wifi: through the small helper program. usb / serial: straight from the browser. rawbt: the RawBT app on Android. */
-export type How = 'system' | 'windows' | 'wifi' | 'usb' | 'serial' | 'rawbt';
+/** system: the normal print window. windows / wifi: through the small helper program. cable: the helper too, for a USB printer that has no name in Windows. picture: the helper gives a picture to the printer's own Windows driver. usb / serial: straight from the browser. rawbt: the RawBT app on Android. */
+export type How = 'system' | 'windows' | 'cable' | 'picture' | 'wifi' | 'usb' | 'serial' | 'rawbt';
 export interface Printer { id: string; name: string; how: How; paper: string; cut: boolean; drawer: boolean; /** 'receipt' and the kitchen stations it prints for. */ duties: string[]; target: string; port: number }
 const KEY = 'printers';
 let list: Printer[] = (() => { try { return JSON.parse(localStorage.getItem(KEY) ?? '[]'); } catch { return []; } })();
@@ -29,10 +29,22 @@ async function askHelper(path: string, body?: unknown): Promise<any> {
   let r: Response;
   // Chrome asks the person once whether this page may reach programs on this computer.
   const init = { method: body ? 'POST' : 'GET', headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body), signal: AbortSignal.timeout(20000), targetAddressSpace: 'loopback' } as RequestInit;
-  try { r = await fetch('http://127.0.0.1:9123' + path, init); } catch { throw new Error('The printer helper is not running on this computer. Open "Marhaba printer helper", then try again.'); }
+  try { r = await fetch('http://127.0.0.1:9123' + path, init); } catch { throw new Error('The printer helper is not running on this computer. Open Settings, Printing and press "Install printing".'); }
   const d = await r.json(); if (!r.ok) throw new Error(d.error); return d;
 }
-export const windowsPrinters = async (): Promise<string[]> => (await askHelper('/printers')).printers;
+/** The helper that goes with this page. An older one still prints, but knows fewer printers. */
+export const HELPER = 2;
+export interface Found { how: How; target: string; name: string; about: string }
+/** What the helper sees on this computer: printers with a name in Windows, and USB printers that are plugged in but have none. */
+export async function lookAround(): Promise<{ version: number; found: Found[] }> {
+  const d = await askHelper('/printers'), queues: { name: string; port: string; off: boolean }[] = d.queues ?? d.printers.map((name: string) => ({ name, port: '', off: false }));
+  const real = queues.filter((q) => !/pdf|xps|onenote|fax|anydesk|teamviewer|document writer/i.test(q.name)), byCable = real.filter((q) => /^USB/i.test(q.port) && !q.off).length, usb: { path: string; name: string }[] = d.usb ?? [];
+  return { version: d.version ?? 1, found: [
+    ...(usb.length > byCable ? usb.map((u) => ({ how: 'cable' as const, target: u.path, name: u.name || 'USB printer', about: 'Plugged in by USB, needs no driver' })) : []),
+    ...real.sort((a, b) => Number(a.off) - Number(b.off) || Number(/^USB/i.test(b.port)) - Number(/^USB/i.test(a.port))).map((q) => ({ how: 'windows' as const, target: q.name, name: q.name, about: q.off ? 'Known to Windows, but switched off' : /^USB/i.test(q.port) ? 'Plugged in by USB' : 'Known to Windows' })),
+  ] };
+}
+export const removeHelper = () => askHelper('/remove', {});
 
 const usbId = (d: any) => `${d.vendorId}:${d.productId}:${d.serialNumber ?? ''}`;
 export async function pairUsb(): Promise<{ target: string; name: string }> {
@@ -76,7 +88,7 @@ function toRawbt(bytes: Uint8Array) {
   setTimeout(() => { window.removeEventListener('blur', gone); document.removeEventListener('visibilitychange', gone); if (!left) toast('A print is ready for RawBT.', false, { label: 'Print it', run: open }); }, 2000);
 }
 
-export interface Paper { ops: Op[]; duty: string }
+export interface Paper { ops: Op[]; duty: string; /** Other stations on the same ticket. */ also?: string[] }
 /** The print window, with each paper on a page exactly as long as it is. Chrome started with --kiosk-printing skips the window. */
 async function toWindow(papers: Paper[], paper: string, large: boolean) {
   const { mm, dots } = PAPERS[paper] ?? PAPERS[80], wide = Math.round((dots / 8) * 10) / 10, pages = await Promise.all(papers.map((p) => draw(p.ops, dots, large, 2)));
@@ -100,7 +112,13 @@ let line: Promise<unknown> = Promise.resolve();
 export function printOn(p: Printer, papers: Paper[], kick = false): Promise<void> {
   const large = now().start?.settings.receipt.font === 'large', run = async () => {
     if (p.how === 'system') { if (papers.length) await toWindow(papers, p.paper, large); return; }
+    if (p.how === 'picture') { // no drawer: only the printer's own language can open it
+      if (!papers.length) return;
+      const { mm, dots } = PAPERS[p.paper] ?? PAPERS[80], pictures = (await Promise.all(papers.map((x) => draw(x.ops, dots, large, 2)))).map((c) => c.toDataURL('image/png').split(',')[1]);
+      await askHelper('/print', { printer: p.target, pictures, mm: Math.min(mm, dots / 8) }); return;
+    }
     const bytes = await bytesFor(p, papers, large, kick);
+    if (p.how === 'cable') await askHelper('/print', { usb: p.target, data: b64(bytes) });
     if (p.how === 'windows') await askHelper('/print', { printer: p.target, data: b64(bytes) });
     if (p.how === 'wifi') await askHelper('/print', { host: p.target, port: p.port || 9100, data: b64(bytes) });
     if (p.how === 'usb') await toUsb(p, bytes);
@@ -110,37 +128,67 @@ export function printOn(p: Printer, papers: Paper[], kick = false): Promise<void
   const mine = line.then(run); line = mine.catch(() => {}); return mine;
 }
 const WINDOW: Printer = { id: 'window', name: 'Print window', how: 'system', paper: '80', cut: true, drawer: false, duties: ['receipt'], target: '', port: 0 };
-/** Sends each paper to every printer that has its duty. Bills without a printer go to the print window. Says which duties worked. */
+/** Each kind of paper has one printer, so nothing comes out twice. */
+const printerFor = (duty: string) => list.find((p) => p.duties.includes(duty)) ?? (duty === 'receipt' ? WINDOW : undefined);
+/** Sends each paper to its printer. Bills without a printer go to the print window. Says which duties worked. */
 async function deliver(papers: Paper[], kick: boolean): Promise<Set<string>> {
-  const ok = new Set<string>(), use = list.some((p) => p.duties.includes('receipt')) ? list : [...list, WINDOW];
-  await Promise.all(use.map(async (p) => {
-    const mine = papers.filter((x) => p.duties.includes(x.duty)), drawer = kick && p.drawer && p.duties.includes('receipt');
-    if (!mine.length && !drawer) return;
-    try { await printOn(p, mine, drawer); mine.forEach((x) => ok.add(x.duty)); } catch (e) { toast((e as Error).message, true, { label: 'Try again', run: () => void printOn(p, mine).catch(oops) }); }
+  const ok = new Set<string>(), groups = new Map<Printer, Paper[]>(), till = printerFor('receipt')!;
+  if (kick && till.drawer) groups.set(till, []);
+  for (const x of papers) { const p = printerFor(x.duty); if (p) groups.set(p, [...(groups.get(p) ?? []), x]); }
+  await Promise.all([...groups].map(async ([p, mine]) => {
+    try { await printOn(p, mine, kick && p === till && p.drawer); mine.forEach((x) => [x.duty, ...(x.also ?? [])].forEach((d) => ok.add(d))); } catch (e) { toast((e as Error).message, true, { label: 'Try again', run: () => void printOn(p, mine).catch(oops) }); }
   }));
   return ok;
 }
-
-export const receiptPapers = (o: Order, s: Settings, again = false): Paper[] => (o.status === 'paid' && !again ? s.kitchen.receipt_copies : ['']).map((copy) => ({ duty: 'receipt', ops: receipt(o, s, { copy, again }) }));
-function jobPapers(j: Job, s: Settings): Paper[] {
-  if (j.kind === 'bill' || j.kind === 'receipt') return receiptPapers(j.order, s, j.kind === 'receipt');
-  const t = j.order.tickets.find((x) => x.id === j.ticket_id), cancel = j.kind === 'cancel', lines = cancel ? j.lines ?? [] : j.order.lines.filter((l) => l.ticket_id === j.ticket_id && !l.cancelled);
-  if (!lines.length) return [];
-  return (cancel ? [''] : s.kitchen.ticket_copies).map((copy) => ({ duty: j.station, ops: ticket(j.order, lines, s, { station: j.station, at: t?.at ?? j.at, by: t?.by_name ?? '', seq: t?.seq ?? 1, copy, cancel: cancel ? j.reason ?? '' : undefined }) }));
+const times = (n: number, make: (copy: string) => Paper) => Array.from({ length: n }, (_, i) => make(i ? String(i + 1) : ''));
+const receiptPapers = (o: Order, s: Settings, n: number, again = false) => times(n, (copy) => ({ duty: 'receipt', ops: receipt(o, s, { copy, again }) }));
+/** The papers for some printing jobs. Dishes of one order that go to the same printer share one ticket, unless the settings say otherwise. */
+function jobPapers(jobs: Job[], s: Settings, n: number, again = false): { papers: Paper[]; jobs: Job[] }[] {
+  const out: { papers: Paper[]; jobs: Job[] }[] = [], tickets = new Map<string, Job[]>();
+  for (const j of jobs) {
+    if (j.kind === 'bill' || j.kind === 'receipt') { out.push({ jobs: [j], papers: receiptPapers(j.order, s, 1, j.kind === 'receipt') }); continue; }
+    const seq = j.order.tickets.find((x) => x.id === j.ticket_id)?.seq ?? 0, key = [j.order.id, j.kind, j.kind === 'cancel' ? j.at : seq, s.kitchen.split_tickets ? j.station : printerFor(j.station)?.id ?? j.station].join();
+    tickets.set(key, [...(tickets.get(key) ?? []), j]);
+  }
+  for (const group of tickets.values()) {
+    const [j] = group, cancel = j.kind === 'cancel', t = j.order.tickets.find((x) => x.id === j.ticket_id), lines = group.flatMap((g) => cancel ? g.lines ?? [] : g.order.lines.filter((l) => l.ticket_id === g.ticket_id && !l.cancelled)), stations = [...new Set(group.map((g) => g.station))];
+    out.push({ jobs: group, papers: !lines.length ? [] : times(cancel ? 1 : n, (copy) => ({ duty: j.station, also: stations.slice(1), ops: ticket(j.order, lines, s, { station: stations, at: t?.at ?? j.at, by: t?.by_name ?? '', seq: t?.seq ?? 1, copy, again, cancel: cancel ? j.reason ?? '' : undefined }) })) });
+  }
+  return out;
 }
-/** After a sale: the bill, the kitchen tickets, and the drawer, in one go so one printer gets one job. */
-export async function printAll(jobs: Job[], bill: Order | null, kick = false) {
-  const s = now().start!.settings, papers = [...(bill ? receiptPapers(bill, s) : []), ...jobs.flatMap((j) => jobPapers(j, s))];
-  if (!papers.length && !kick) return;
-  const ok = await deliver(papers, kick);
-  await finish(jobs.filter((j) => ok.has(j.station) || !jobPapers(j, s).length), true); await finish(jobs.filter((j) => !ok.has(j.station) && jobPapers(j, s).length), false);
+export interface Copies { bill: number; ticket: number }
+let askFor: ((x: { bill: number | null; ticket: number | null; done: (c: Copies) => void }) => void) | null = null;
+export const onAsk = (f: typeof askFor) => { askFor = f; };
+/** Jobs in the hands of this page, or already on paper. A slow print window must not make one come out again. */
+const held = new Set<string>();
+/** After a sale: the bill, the kitchen tickets, and the drawer, in one go so one printer gets one job. `quiet`: nobody here asked for it, so nobody is asked how many. */
+export async function printAll(jobs: Job[], bill: Order | null, kick = false, quiet = false) {
+  const s = now().start!.settings, k = s.kitchen; let n: Copies = { bill: k.print_bill ? k.bill_count : 0, ticket: k.ticket_count };
+  jobs.forEach((j) => held.add(j.id));
+  if (k.ask_copies && !quiet && askFor && (bill || jobs.some((j) => j.kind === 'ticket'))) {
+    if (kick) { void deliver([], true); kick = false; }
+    n = await new Promise((done) => askFor!({ bill: bill && n.bill, ticket: jobs.some((j) => j.kind === 'ticket') ? n.ticket : null, done }));
+  }
+  const parts = jobPapers(jobs, s, n.ticket), papers = [...(bill ? receiptPapers(bill, s, n.bill) : []), ...parts.flatMap((p) => p.papers)];
+  const ok = papers.length || kick ? await deliver(papers, kick) : new Set<string>(), good = parts.filter((p) => !p.papers.length || ok.has(p.papers[0].duty)).flatMap((p) => p.jobs), bad = jobs.filter((j) => !good.includes(j));
+  bad.forEach((j) => held.delete(j.id)); await finish(good, true); await finish(bad, false);
 }
 async function finish(jobs: Job[], ok: boolean, tries = 0): Promise<void> {
   const ids = jobs.map((j) => j.id).filter(Boolean); if (!ids.length) return;
   try { const r = await post('jobs/end', { ids, ok }), st = now().start; if (st) set({ start: { ...st, waiting: r.waiting } }); } catch (e) { if (e instanceof Offline && ok && tries < 5) setTimeout(() => void finish(jobs, ok, tries + 1), 3000); }
 }
 export const openDrawer = async () => { const p = list.find((x) => x.drawer && x.how !== 'system'); if (!p) throw new Error('No printer on this device is set to open the drawer. Look in Settings, Printing.'); await printOn(p, [], true); };
-export async function printReceipt(o: Order, again: boolean) { await deliver(receiptPapers(o, now().start!.settings, again), false); }
+export async function printReceipt(o: Order, again: boolean) {
+  const s = now().start!.settings, n = s.kitchen.ask_copies && askFor ? (await new Promise<Copies>((done) => askFor!({ bill: 1, ticket: null, done }))).bill : 1;
+  if (n) await deliver(receiptPapers(o, s, n, again), false);
+}
+/** The kitchen ticket once more, with everything that is on the order now. */
+export async function printTicketAgain(o: Order) {
+  const s = now().start!.settings, jobs = o.tickets.map((t): Job => ({ id: '', kind: 'ticket', station: t.station, at: t.at, order: o, ticket_id: t.id })), papers = jobPapers(jobs, s, 1, true).flatMap((p) => p.papers);
+  if (!papers.length) throw new Error('This order has no kitchen ticket');
+  if (papers.some((p) => !printerFor(p.duty))) throw new Error('No printer on this device prints kitchen tickets. Look in Settings, Printing.');
+  await deliver(papers, false);
+}
 export const printOps = (ops: Op[]) => deliver([{ duty: 'receipt', ops }], false);
 
 /** Prints what other devices ordered: a waiter's tickets, a bill asked for at the table. */
@@ -150,7 +198,7 @@ export async function takeWaiting(): Promise<void> {
   if (!stations.length || !now().start || now().door) return;
   if (taking) { more = true; return; }
   taking = true;
-  try { const jobs: Job[] = await post('jobs/take', { stations }); if (jobs.length) await printAll(jobs, null); } catch (e) { if (!(e instanceof Offline)) oops(e); } finally { taking = false; if (more) { more = false; void takeWaiting(); } }
+  try { const jobs: Job[] = await post('jobs/take', { stations }); { const fresh = jobs.filter((j) => !held.has(j.id)); if (fresh.length) await printAll(fresh, null, false, true); } } catch (e) { if (!(e instanceof Offline)) oops(e); } finally { taking = false; if (more) { more = false; void takeWaiting(); } }
 }
 listeners.jobs = () => void takeWaiting();
 setInterval(() => { if (now().start?.waiting) void takeWaiting(); }, 30000);

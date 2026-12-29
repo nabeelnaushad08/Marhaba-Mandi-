@@ -54,16 +54,16 @@ export function receipt(o: Order, s: Pick<Settings, 'shop' | 'receipt'> & { sale
   if (r.wishes.length) out.push({ t: 'text', v: r.wishes[[...o.number].reduce((n, x) => n + x.charCodeAt(0), 0) % r.wishes.length], a: 'center' }, { t: 'gap', h: 8 });
   if (r.invite) out.push({ t: 'text', v: r.invite, b: true, a: 'center' });
   if (r.qr) { out.push({ t: 'qr', v: r.qr }); if (r.qr_label) out.push({ t: 'text', v: r.qr_label, s: 0.88, a: 'center' }); }
-  const foot = [!!o.fixed && 'Corrected bill', more.again && 'Printed again', more.copy && more.copy !== 'Customer' && `${more.copy} copy`].filter(Boolean).join(', ');
+  const foot = [!!o.fixed && 'Corrected bill', more.again && 'Printed again', more.copy && `Copy ${more.copy}`].filter(Boolean).join(', ');
   if (foot) out.push({ t: 'gap', h: 6 }, { t: 'text', v: foot, s: 0.8, a: 'center' });
   return out;
 }
 
 /** For the kitchen: large, no prices, and the note in black so nobody misses it. */
-export function ticket(o: Order, lines: Line[], s: Settings, x: { station: string; at: number; copy?: string; by: string; seq: number; cancel?: string }): Op[] {
-  const st = s.kitchen.stations.find((k) => k.id === x.station)?.name ?? x.station, out: Op[] = [];
+export function ticket(o: Order, lines: Line[], s: Settings, x: { station: string | string[]; at: number; again?: boolean; copy?: string; by: string; seq: number; cancel?: string }): Op[] {
+  const st = [x.station].flat().map((i) => s.kitchen.stations.find((k) => k.id === i)?.name ?? i).join(' + '), out: Op[] = [];
   if (x.cancel !== undefined) out.push({ t: 'block', v: 'CANCEL', s: 2 });
-  out.push({ t: 'lr', l: st, r: x.copy ? `${x.copy} copy` : '', b: true }, { t: 'block', v: `#${o.no}`, s: 2.6 }, { t: 'text', v: place(o), s: 1.7, b: true, a: 'center' });
+  out.push({ t: 'lr', l: st, r: x.again ? 'Printed again' : x.copy ? `Copy ${x.copy}` : '', b: true }, { t: 'block', v: `#${o.no}`, s: 2.6 }, { t: 'text', v: place(o), s: 1.7, b: true, a: 'center' });
   if (x.seq > 1 && x.cancel === undefined) out.push({ t: 'text', v: 'ADDED TO THE ORDER', b: true, a: 'center' });
   out.push({ t: 'lr', l: clock(x.at), r: x.by }, { t: 'rule', kind: 'line' });
   for (const l of lines) {

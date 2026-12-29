@@ -387,9 +387,9 @@ async function jobs(env: AppEnv, ids: string[]): Promise<Job[]> {
   const rows = await all(env, `SELECT * FROM print_jobs WHERE id IN (SELECT value FROM json_each(?)) ORDER BY at`, JSON.stringify(ids)), orders = await load(env, 'id IN (SELECT order_id FROM print_jobs WHERE id IN (SELECT value FROM json_each(?1)))', JSON.stringify(ids));
   return rows.map((r) => ({ id: r.id, kind: r.kind, station: r.station, at: r.at, ticket_id: r.ticket_id, order: orders.find((o) => o.id === r.order_id)!, ...JSON.parse(r.extra) }));
 }
-/** A device that has printers takes what is waiting. One that took something and went silent for a minute loses it again. */
+/** A device that has printers takes what is waiting. One that took something and went silent for two minutes loses it again. */
 export async function takeJobs(c: Ctx) {
-  const now = Date.now(), ids = await all(c.env, `UPDATE print_jobs SET taken_at = ?1 WHERE done = 0 AND at > ?2 AND (taken_at IS NULL OR taken_at < ?3) AND station IN (SELECT value FROM json_each(?4)) RETURNING id`, now, now - 6 * 36e5, now - 60e3, JSON.stringify(strs(c.body.stations, 'Printers', 12, 64)));
+  const now = Date.now(), ids = await all(c.env, `UPDATE print_jobs SET taken_at = ?1 WHERE done = 0 AND at > ?2 AND (taken_at IS NULL OR taken_at < ?3) AND station IN (SELECT value FROM json_each(?4)) RETURNING id`, now, now - 6 * 36e5, now - 120e3, JSON.stringify(strs(c.body.stations, 'Printers', 12, 64)));
   return jobs(c.env, ids.map((x) => x.id));
 }
 export async function endJobs(c: Ctx) {

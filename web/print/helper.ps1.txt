@@ -5,20 +5,23 @@ powershell -NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -Command "$
 exit /b
 #>
 # Marhaba printer helper. It lets the restaurant's own web page print without a print window, on any printer of this
-# computer (USB) or of the same Wi-Fi. It listens only on this computer, and answers only the address below.
+# computer, or on a printer whose address was typed there. It listens only on this computer, and answers only the address below.
+# To remove it: Settings, Printing, "Remove from this computer", or delete "Marhaba printer helper.cmd" from the Startup folder.
 $allowed = '__ORIGIN__'
 $port = 9123
+$version = 2
 $ErrorActionPreference = 'Stop'
 
-# Start with Windows from now on. Delete "Marhaba printer helper.cmd" in the Startup folder to undo this.
+# Start with Windows from now on.
+$startup = ''
 if ($self -and $env:APPDATA) {
   $startup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\Marhaba printer helper.cmd'
   if ($self -ne $startup) { try { Copy-Item -LiteralPath $self -Destination $startup -Force } catch { Write-Host 'Could not add it to Startup. Open this file again after each restart.' } }
 }
 
-if (-not ('MarhabaRaw' -as [type])) { Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices;
-public static class MarhabaRaw {
+if (-not ('MarhabaRaw2' -as [type])) { Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.IO; using System.Runtime.InteropServices; using System.Text; using Microsoft.Win32.SafeHandles;
+public static class MarhabaRaw2 {
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public class DOCINFO { public string name; public string output; public string type; }
   [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool OpenPrinterW(string n, out IntPtr h, IntPtr d);
   [DllImport("winspool.drv", SetLastError = true)] static extern bool ClosePrinter(IntPtr h);
@@ -35,8 +38,75 @@ public static class MarhabaRaw {
       if (!ok || w != data.Length) throw new Exception("The printer stopped in the middle");
     } finally { ClosePrinter(h); }
   }
+  // A USB printer that is plugged in but has no name in Windows yet: Windows' own USB printing part takes the bytes, so no maker's driver is needed.
+  [StructLayout(LayoutKind.Sequential)] struct IFACE { public int size; public Guid guid; public int flags; public IntPtr reserved; }
+  [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr SetupDiGetClassDevsW(ref Guid g, string e, IntPtr w, int f);
+  [DllImport("setupapi.dll", SetLastError = true)] static extern bool SetupDiEnumDeviceInterfaces(IntPtr s, IntPtr d, ref Guid g, int i, ref IFACE o);
+  [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool SetupDiGetDeviceInterfaceDetailW(IntPtr s, ref IFACE i, IntPtr o, int n, out int need, IntPtr d);
+  [DllImport("setupapi.dll")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr s);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern SafeFileHandle CreateFileW(string n, uint a, int s, IntPtr sec, int c, uint f, IntPtr t);
+  [DllImport("kernel32.dll", SetLastError = true)] static extern bool DeviceIoControl(SafeFileHandle h, uint c, IntPtr i, int il, byte[] o, int ol, out int r, IntPtr ov);
+  public static string[] Usb() {
+    Guid g = new Guid("28d78fad-5a12-11d1-ae5b-0000f803a8c2"); List<string> found = new List<string>(); IntPtr set = SetupDiGetClassDevsW(ref g, null, IntPtr.Zero, 0x12);
+    if (set == new IntPtr(-1)) return found.ToArray();
+    try {
+      for (int i = 0; ; i++) {
+        IFACE f = new IFACE(); f.size = Marshal.SizeOf(typeof(IFACE)); if (!SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref g, i, ref f)) break;
+        int need; SetupDiGetDeviceInterfaceDetailW(set, ref f, IntPtr.Zero, 0, out need, IntPtr.Zero); if (need <= 0) continue;
+        IntPtr m = Marshal.AllocHGlobal(need);
+        try { Marshal.WriteInt32(m, IntPtr.Size == 8 ? 8 : 6); int x; if (SetupDiGetDeviceInterfaceDetailW(set, ref f, m, need, out x, IntPtr.Zero)) found.Add(Marshal.PtrToStringUni(new IntPtr(m.ToInt64() + 4))); } finally { Marshal.FreeHGlobal(m); }
+      }
+    } finally { SetupDiDestroyDeviceInfoList(set); }
+    return found.ToArray();
+  }
+  // The name the printer itself tells, such as "MFG:EPSON;MDL:TM-T82;".
+  public static string UsbName(string path) {
+    try { using (SafeFileHandle h = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+      if (h.IsInvalid) return ""; byte[] b = new byte[1024]; int n; if (!DeviceIoControl(h, 0x220034, IntPtr.Zero, 0, b, b.Length, out n, IntPtr.Zero) || n < 3) return "";
+      return Encoding.ASCII.GetString(b, 2, n - 2).Trim('\0', ' ');
+    } } catch { return ""; }
+  }
+  public static void SendUsb(string path, byte[] data) {
+    if (Array.IndexOf(Usb(), path) < 0) throw new Exception("The USB printer is not connected. Is it switched on?");
+    SafeFileHandle h = CreateFileW(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+    if (h.IsInvalid) throw new Exception("The USB printer is busy. Switch it off and on again.");
+    using (FileStream s = new FileStream(h, FileAccess.ReadWrite, 1, true)) {
+      for (int at = 0; at < data.Length; at += 4096) {
+        IAsyncResult r = s.BeginWrite(data, at, Math.Min(4096, data.Length - at), null, null);
+        if (!r.AsyncWaitHandle.WaitOne(12000)) throw new Exception("The printer does not take the bill. Check the paper and the lid.");
+        s.EndWrite(r);
+      }
+    }
+  }
 }
 '@ }
+
+# Any other printer, such as an office printer or a brand with its own language: its Windows driver prints the picture.
+function Send-Picture([string]$name, $pictures, [double]$mm) {
+  Add-Type -AssemblyName System.Drawing
+  foreach ($p in $pictures) {
+    $mem = New-Object System.IO.MemoryStream (, [Convert]::FromBase64String($p)); $img = [System.Drawing.Image]::FromStream($mem); $doc = New-Object System.Drawing.Printing.PrintDocument
+    try {
+      $doc.DocumentName = 'Marhaba bill'; $doc.PrinterSettings.PrinterName = $name; if (-not $doc.PrinterSettings.IsValid) { throw "Windows cannot find the printer $name" }
+      $doc.PrintController = New-Object System.Drawing.Printing.StandardPrintController
+      $wide = $mm / 25.4 * 100; $size = $doc.DefaultPageSettings.PaperSize
+      if ($size.Width -lt 480) { $doc.DefaultPageSettings.PaperSize = New-Object System.Drawing.Printing.PaperSize ('Bill', $size.Width, [int]($wide * $img.Height / $img.Width + 30)) }
+      $doc.DefaultPageSettings.Margins = New-Object System.Drawing.Printing.Margins (0, 0, 0, 0)
+      $state = @{ at = 0.0; wide = $wide; img = $img }
+      $doc.add_PrintPage({ param($o, $e)
+        $area = $e.PageSettings.PrintableArea; $w = [Math]::Min($state.wide, $area.Width); $k = $w / $state.img.Width; $take = [Math]::Min([Math]::Max(50, $area.Height - 4), $state.img.Height * $k - $state.at)
+        $to = New-Object System.Drawing.RectangleF (0, 0, $w, $take); $from = New-Object System.Drawing.RectangleF (0, ($state.at / $k), $state.img.Width, ($take / $k))
+        $e.Graphics.DrawImage($state.img, $to, $from, [System.Drawing.GraphicsUnit]::Pixel); $state.at += $take; $e.HasMorePages = ($state.img.Height * $k - $state.at) -gt 2
+      }.GetNewClosure())
+      $doc.Print()
+    } finally { $doc.Dispose(); $img.Dispose(); $mem.Dispose() }
+  }
+}
+function Get-Printers {
+  $list = @(); try { $list = @(Get-CimInstance Win32_Printer | ForEach-Object { @{ name = "$($_.Name)"; port = "$($_.PortName)"; off = [bool]$_.WorkOffline } }) } catch { try { Add-Type -AssemblyName System.Drawing; $list = @([System.Drawing.Printing.PrinterSettings]::InstalledPrinters | ForEach-Object { @{ name = "$_"; port = ''; off = $false } }) } catch { } }
+  $usb = @(); try { $usb = @([MarhabaRaw2]::Usb() | ForEach-Object { $id = [MarhabaRaw2]::UsbName($_); $mfg = ''; $mdl = ''; if ($id -match '(?:MFG|MANUFACTURER):([^;]*)') { $mfg = $matches[1].Trim() }; if ($id -match '(?:MDL|MODEL):([^;]*)') { $mdl = $matches[1].Trim() }; @{ path = $_; name = "$mfg $mdl".Trim() } }) } catch { }
+  return @{ version = $version; printers = @($list | ForEach-Object { $_.name }); queues = $list; usb = $usb }
+}
 
 function Send-Network([string]$hostname, [int]$p, [byte[]]$data) {
   if ($hostname -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|127\.)[\d.]+$') { throw 'The printer address must be on this Wi-Fi, such as 192.168.1.50' }
@@ -48,9 +118,10 @@ function Send-Network([string]$hostname, [int]$p, [byte[]]$data) {
 }
 
 try { $listener = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, $port); $listener.Start() }
-catch { Write-Host 'The helper is already running.'; Start-Sleep 3; exit }
-Write-Host "Marhaba printer helper is running. Leave this window open or minimised."
-while ($true) {
+catch { Write-Host 'Marhaba printing is already running. If the page asked for an update, restart this computer once.'; Start-Sleep 8; exit }
+Write-Host "Marhaba printing is ready. Go back to the Marhaba page. Leave this window minimised."
+$going = $true
+while ($going) {
   $client = $listener.AcceptTcpClient()
   try {
     $client.ReceiveTimeout = 1500; $stream = $client.GetStream()
@@ -60,22 +131,25 @@ while ($true) {
     $h = @{}; foreach ($l in $lines[1..($lines.Count - 1)]) { $i = $l.IndexOf(':'); if ($i -gt 0) { $h[$l.Substring(0, $i).ToLower()] = $l.Substring($i + 1).Trim() } }
     $status = '200 OK'; $answer = @{ ok = $true }
     if ($h['origin'] -ne $allowed) { $status = '403 Forbidden'; $answer = @{ error = 'Not allowed' } }
-    elseif ($first[0] -eq 'GET' -and $first[1] -eq '/printers') {
-      $list = @(); try { $list = @([System.Drawing.Printing.PrinterSettings]::InstalledPrinters | ForEach-Object { "$_" }) } catch { try { $list = @(Get-CimInstance Win32_Printer | ForEach-Object { $_.Name }) } catch { } }
-      $answer = @{ printers = $list }
-    }
-    elseif ($first[0] -eq 'POST' -and $first[1] -eq '/print') {
-      $want = [int]$h['content-length']; if ($want -gt 8000000) { throw 'Too large' }
+    elseif ($first[0] -eq 'GET' -and $first[1] -eq '/printers') { $answer = Get-Printers }
+    elseif ($first[0] -eq 'POST' -and @('/print', '/remove') -contains $first[1]) {
+      $want = [int]$h['content-length']; if ($want -gt 16000000) { throw 'Too large' }
       $buf = New-Object byte[] $want; $at = 0; while ($at -lt $want) { $r = $stream.Read($buf, $at, $want - $at); if ($r -le 0) { break }; $at += $r }
       try {
-        $job = [Text.Encoding]::UTF8.GetString($buf) | ConvertFrom-Json; $data = [Convert]::FromBase64String($job.data)
-        if ($job.host) { Send-Network $job.host ([int]$job.port) $data } else { [MarhabaRaw]::Send($job.printer, $data) }
+        if ($at -lt $want) { throw 'The bill did not arrive completely' }
+        if ($first[1] -eq '/remove') { if ($startup -and (Test-Path -LiteralPath $startup)) { Remove-Item -LiteralPath $startup -Force }; $going = $false }
+        else {
+          $job = [Text.Encoding]::UTF8.GetString($buf) | ConvertFrom-Json
+          if ($job.pictures) { Send-Picture $job.printer $job.pictures ([double]$job.mm) }
+          else { $data = [Convert]::FromBase64String($job.data); if ($job.host) { Send-Network $job.host ([int]$job.port) $data } elseif ($job.usb) { [MarhabaRaw2]::SendUsb($job.usb, $data) } else { [MarhabaRaw2]::Send($job.printer, $data) } }
+        }
         Write-Host ("{0:HH:mm:ss}  printed" -f (Get-Date))
       } catch { $status = '500 Error'; $m = $_.Exception; while ($m.InnerException) { $m = $m.InnerException }; $answer = @{ error = $m.Message }; Write-Host $m.Message }
     }
     elseif ($first[0] -ne 'OPTIONS') { $status = '404 Not Found'; $answer = @{ error = 'Not found' } }
-    $body = [Text.Encoding]::UTF8.GetBytes(($answer | ConvertTo-Json -Compress))
+    $body = [Text.Encoding]::UTF8.GetBytes(($answer | ConvertTo-Json -Compress -Depth 5))
     $out = "HTTP/1.1 $status`r`nAccess-Control-Allow-Origin: $allowed`r`nVary: Origin`r`nAccess-Control-Allow-Headers: content-type`r`nAccess-Control-Allow-Methods: GET, POST`r`nAccess-Control-Allow-Private-Network: true`r`nContent-Type: application/json; charset=utf-8`r`nContent-Length: $($body.Length)`r`nConnection: close`r`n`r`n"
     $o = [Text.Encoding]::ASCII.GetBytes($out); $stream.Write($o, 0, $o.Length); $stream.Write($body, 0, $body.Length); $stream.Flush()
   } catch { Write-Host $_.Exception.Message } finally { $client.Close() }
 }
+$listener.Stop()
