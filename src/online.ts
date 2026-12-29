@@ -270,7 +270,7 @@ export async function checks(c: Ctx) {
   const [payments, counts, open] = await Promise.all([
     all(c.env, 'SELECT p.id, p.order_id, p.at, p.method, p.amount, p.by_name, p.ref, p.reason, p.checked_at, p.checked_by, o.no, o.number, o.type, o.web, o.customer_name FROM payments p JOIN orders o ON o.id = p.order_id WHERE p.day = ? ORDER BY p.at', day),
     all(c.env, 'SELECT method, counted, by_name, at FROM day_checks WHERE day = ?', day),
-    all(c.env, `SELECT o.id, o.no, o.number, o.day, o.type, o.web, o.table_name, o.customer_name, o.customer_phone, o.opened_at, o.opened_by, o.total, o.paid, o.refunded, o.let_go, d.pay, d.money, d.state, d.rider_name, d.cash, d.slip_at FROM orders o LEFT JOIN deliveries d ON d.id = o.id WHERE o.status = 'open' ORDER BY o.opened_at`),
+    all(c.env, `SELECT o.id, o.no, o.number, o.day, o.type, o.web, o.via, o.table_name, o.customer_name, o.customer_phone, o.opened_at, o.opened_by, o.total, o.paid, o.refunded, o.let_go, d.pay, d.money, d.state, d.rider_name, d.cash, d.slip_at FROM orders o LEFT JOIN deliveries d ON d.id = o.id WHERE o.status = 'open' ORDER BY o.opened_at`),
   ]);
   return { day, payments, counts, open: open.map((o) => ({ ...o, owed: owing(o as any) })).filter((o) => o.owed) };
 }

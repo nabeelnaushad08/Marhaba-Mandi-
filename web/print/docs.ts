@@ -9,7 +9,7 @@ export const clock = (ms: number) => { const d = local(ms), h = d.getUTCHours();
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export const dayText = (day: string) => `${Number(day.slice(8))} ${MONTHS[Number(day.slice(5, 7)) - 1]} ${day.slice(0, 4)}`;
 export const when = (ms: number) => `${dayText(local(ms).toISOString().slice(0, 10))}, ${clock(ms)}`;
-export const place = (o: Pick<Order, 'type' | 'table_name'>) => (o.type === 'dine' && o.table_name ? o.table_name : TYPES[o.type]);
+export const place = (o: Pick<Order, 'type' | 'table_name'> & { via?: string }) => (o.type === 'dine' && o.table_name ? o.table_name : o.via ? `${o.via} order` : TYPES[o.type]);
 const money = (n: number) => { const v = rs(Math.abs(n), false); return n < 0 ? '-' + v : v; };
 
 export function receipt(o: Order, s: Pick<Settings, 'shop' | 'receipt'> & { sales: Pick<Settings['sales'], 'methods'> & { charges?: Settings['sales']['charges'] } }, more: { copy?: string; again?: boolean; colour?: boolean } = {}): Op[] {
@@ -37,7 +37,7 @@ export function receipt(o: Order, s: Pick<Settings, 'shop' | 'receipt'> & { sale
   for (const x of o.offers) out.push({ t: 'lr', l: x.name, r: money(-x.amount) });
   if (o.manual_total) out.push({ t: 'lr', l: o.manual?.kind === 'percent' ? `Discount ${pct(o.manual.value)}` : 'Discount', r: money(-o.manual_total) });
   for (const x of o.charges) { const k = s.sales.charges?.find((y) => y.id === x.id); out.push({ t: 'lr', l: k?.kind === 'percent' ? `${x.name} ${pct(k.value)}` : x.name, r: money(x.amount) }); }
-  if (o.delivery_fee) out.push({ t: 'lr', l: 'Delivery', r: money(o.delivery_fee) });
+  if (o.delivery_fee) out.push({ t: 'lr', l: 'Delivery charge', r: money(o.delivery_fee) });
   if (o.rounding) out.push({ t: 'lr', l: 'Rounding', r: money(o.rounding) });
   out.push({ t: 'lr', l: 'TOTAL', r: rs(o.total), s: 1.6, b: true });
   const saved = o.offer_total + o.manual_total;

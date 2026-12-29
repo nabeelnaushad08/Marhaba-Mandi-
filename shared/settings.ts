@@ -5,7 +5,7 @@ import { ONLINE, type Online } from './online';
 export interface Shop { name: string; name2: string; line: string; address: string; phone: string; web: string; tax_no: string; /** A picture added by the owner. Empty: the Marhaba Mandi logo that comes with the system. */ logo: string; colour: string }
 export interface Receipt { greeting: string; /** Closing lines. A different one is printed on each bill, in turn. */ wishes: string[]; invite: string; qr: string; qr_label: string; show_cashier: boolean; font: 'normal' | 'large' }
 export interface Method { id: string; name: string; on: boolean }
-export interface Sales { prefix: string; numbers: Numbers; /** Hour the business day starts. */ start_hour: number; round: number; charges: Charge[]; methods: Method[]; delivery_fee: number; notes: string[]; reasons: string[]; /** Most a cashier can take off without a manager, in hundredths of a percent. */ free_discount: number }
+export interface Sales { prefix: string; numbers: Numbers; /** Hour the business day starts. */ start_hour: number; round: number; charges: Charge[]; methods: Method[]; delivery_fee: number; /** Quick choices for a takeaway order that is delivered, each with its usual charge. */ sources: { id: string; name: string; fee: number }[]; notes: string[]; reasons: string[]; /** Most a cashier can take off without a manager, in hundredths of a percent. */ free_discount: number }
 export interface Kitchen { stations: { id: string; name: string }[]; /** How many copies of each kitchen ticket print. */ ticket_count: number; /** How many bills print after a sale. */ bill_count: number; /** Off: no bill prints by itself after a sale. */ print_bill: boolean; /** Asks how many each time. */ ask_copies: boolean; /** One ticket for each place in the kitchen, even when the same printer prints them. */ split_tickets: boolean; print_tickets: boolean; /** Off: the kitchen works from paper only, so nobody has to mark dishes as ready. */ use_screen: boolean; late_minutes: number }
 export interface Messages { receipt_text: string; auto_receipt: boolean }
 export interface Settings { shop: Shop; receipt: Receipt; sales: Sales; kitchen: Kitchen; messages: Messages; online: Online }
@@ -29,7 +29,7 @@ export const DEFAULTS: Settings = {
     invite: 'Please come again soon. Your place in the majlis is waiting.', qr: '', qr_label: 'Tell us how it was', show_cashier: true, font: 'normal',
   },
   sales: {
-    prefix: 'MM', numbers: { date: 'day', sep: '-', digits: 3, restart: 'day', first: 1 }, start_hour: 4, round: 100, delivery_fee: 30000, free_discount: 1000,
+    prefix: 'MM', numbers: { date: 'day', sep: '-', digits: 3, restart: 'day', first: 1 }, start_hour: 4, round: 100, delivery_fee: 30000, sources: [{ id: 'delivery', name: 'Delivery', fee: 20000 }, { id: 'pickme', name: 'PickMe', fee: 20000 }, { id: 'uber', name: 'Uber Eats', fee: 20000 }], free_discount: 1000,
     charges: [
       { id: 'service', name: 'Service charge', kind: 'percent', value: 1000, types: ['dine'], on: false, tax: false },
       { id: 'vat', name: 'VAT', kind: 'percent', value: 1800, types: [], on: false, tax: true },

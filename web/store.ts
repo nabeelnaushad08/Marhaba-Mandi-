@@ -84,8 +84,8 @@ export function putOrder(o: Order) {
 
 // ---- the order being made on this screen ----
 export interface DraftPick extends Pick { /** Only for showing. The server looks the price up itself. */ key: string }
-export interface Draft { id: string; into: string | null; type: OrderType; table_id: string | null; guests: number; name: string; phone: string; address: string; offers_ok: boolean; note: string; picks: DraftPick[]; manual: Manual | null; manual_reason: string; delivery_fee: number | null; /** How a delivery will be paid, and where it goes on the map. */ pay_plan: PayWay; lat: number | null; lng: number | null }
-export const fresh = (x: Partial<Draft> = {}): Draft => ({ id: uid(), into: null, type: 'take', table_id: null, guests: 0, name: '', phone: '', address: '', offers_ok: false, note: '', picks: [], manual: null, manual_reason: '', delivery_fee: null, pay_plan: 'cash', lat: null, lng: null, ...x });
+export interface Draft { id: string; into: string | null; type: OrderType; table_id: string | null; guests: number; name: string; phone: string; address: string; offers_ok: boolean; note: string; picks: DraftPick[]; manual: Manual | null; manual_reason: string; delivery_fee: number | null; /** Who brings a takeaway order. Empty: the customer collects it. */ via: string; /** How a delivery will be paid, and where it goes on the map. */ pay_plan: PayWay; lat: number | null; lng: number | null }
+export const fresh = (x: Partial<Draft> = {}): Draft => ({ id: uid(), into: null, type: 'take', table_id: null, guests: 0, name: '', phone: '', address: '', offers_ok: false, note: '', picks: [], manual: null, manual_reason: '', delivery_fee: null, via: '', pay_plan: 'cash', lat: null, lng: null, ...x });
 let draft: Draft = { ...fresh(), ...read('draft', {}) };
 const hearDraft = new Set<() => void>();
 export const draftNow = () => draft;
@@ -103,10 +103,10 @@ export function takeBack(id: string) { const d = heldNow().find((x) => x.id === 
 /** The bill as it stands. Dishes that left the menu meanwhile are dropped, and named. */
 export function reckon(d: Draft, s: Start, at = Date.now()) {
   const lines = d.picks.map((p) => priced(p, s)), good = lines.filter((l) => typeof l !== 'string');
-  const fee = d.type === 'deliver' ? d.delivery_fee ?? s.settings.sales.delivery_fee : 0, rules = { offers: s.offers, charges: s.settings.sales.charges, round: s.settings.sales.round, startHour: s.settings.sales.start_hour };
+  const fee = d.type === 'deliver' ? d.delivery_fee ?? s.settings.sales.delivery_fee : d.type === 'take' && d.via ? d.delivery_fee ?? 0 : 0, rules = { offers: s.offers, charges: s.settings.sales.charges, round: s.settings.sales.round, startHour: s.settings.sales.start_hour };
   return { lines: good, fee, t: totals(good, d.type, d.manual, fee, rules, at), problems: lines.filter((l) => typeof l === 'string') };
 }
-export const orderBody = (d: Draft, extra: object = {}) => ({ id: d.id, type: d.type, table_id: d.table_id, guests: d.guests, customer: { name: d.name, phone: d.phone, address: d.address, ...(d.offers_ok ? { offers_ok: true } : {}) }, note: d.note, picks: d.picks.map(({ key, ...p }) => p), manual: d.manual, manual_reason: d.manual_reason, delivery_fee: d.delivery_fee, ...(d.type === 'deliver' ? { trip: { pay: d.pay_plan, lat: d.lat, lng: d.lng } } : {}), ...extra });
+export const orderBody = (d: Draft, extra: object = {}) => ({ id: d.id, type: d.type, table_id: d.table_id, guests: d.guests, customer: { name: d.name, phone: d.phone, address: d.address, ...(d.offers_ok ? { offers_ok: true } : {}) }, note: d.note, picks: d.picks.map(({ key, ...p }) => p), manual: d.manual, manual_reason: d.manual_reason, delivery_fee: d.delivery_fee, ...(d.type === 'take' && d.via ? { via: d.via } : {}), ...(d.type === 'deliver' ? { trip: { pay: d.pay_plan, lat: d.lat, lng: d.lng } } : {}), ...extra });
 
 // ---- sales without internet ----
 const code = () => { let c = localStorage.getItem('code'); if (!c) { c = [...crypto.getRandomValues(new Uint8Array(2))].map((x) => 'ABCDEFGHJKLMNPQRSTUVWXYZ'[x % 24]).join(''); localStorage.setItem('code', c); } return c; };
@@ -117,7 +117,7 @@ export function sellOffline(d: Draft, payments: { id: string; method: string; am
   const seats = [...new Set(lines.map((l) => l.station))].map((station) => ({ id: uid(), seq: 1, station, state: 'new' as const, at, ready_at: null, by_name: s.user.name }));
   const order: Order = {
     id: d.id, day, no, number: offlineNumber(s.settings.sales.prefix, day, no), type: d.type, table_id: d.table_id, table_name: s.tables.find((x) => x.id === d.table_id)?.name ?? '', guests: d.guests, customer_id: null, customer_name: d.name, customer_phone: '', address: d.address, note: d.note, status: 'paid', rev: 0, token: '',
-    subtotal: t.subtotal, offers: t.offers, offer_total: t.offerTotal, manual: d.manual, manual_reason: d.manual_reason, manual_total: t.manual, charges: t.charges, delivery_fee: fee, rounding: t.rounding, total: t.total, paid: t.total, refunded: 0,
+    subtotal: t.subtotal, offers: t.offers, offer_total: t.offerTotal, manual: d.manual, manual_reason: d.manual_reason, manual_total: t.manual, charges: t.charges, delivery_fee: fee, via: d.type === 'take' ? d.via : '', rounding: t.rounding, total: t.total, paid: t.total, refunded: 0,
     opened_by: s.user.name, opened_by_id: s.user.id, opened_at: at, bill_at: null, closed_at: at, closed_by: s.user.name, cancel_reason: '', fixed: 0, was: null, let_go: 0, web: 0,
     lines: lines.map((l) => ({ ...l, ticket_id: seats.find((x) => x.station === l.station)!.id })), tickets: seats, payments: payments.map((p) => ({ ...p, at, by_name: s.user.name, reason: '', ref: '', checked_at: null, checked_by: '' })),
   };

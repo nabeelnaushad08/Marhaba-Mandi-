@@ -15,6 +15,11 @@ export function useTill(): [ReactNode, (run: () => Promise<void>) => Promise<voi
   const [need, set] = useState(false);
   return [need ? <OpenTill close={() => set(false)} /> : null, async (run) => { try { await run(); } catch (e) { if (e instanceof Refused && e.code === 'till') set(true); else throw e; } }];
 }
+/** Both ways to end a sale, side by side. The settings say which one is the large one. */
+function Finish({ end, about = '' }: { end: (print: boolean) => Promise<void>; about?: string }) {
+  const first = useStart().settings.kitchen.print_bill, b = (print: boolean) => <Act key={String(print)} className={'lg grow ' + (print === first ? 'go' : '')} run={() => end(print)}>{print ? <Printer size={20} /> : <Check size={22} />}{print ? `Print bill and finish${about}` : `Finish, no bill${first ? '' : about}`}</Act>;
+  return <div className="two finish">{[!first, first].map(b)}</div>;
+}
 interface PayProps { draft?: Draft; order?: Order; close: () => void; done: () => void }
 export function Pay(p: PayProps) {
   // Decided once: when the bill is paid nothing is owed any more, and this must not change under the cashier's hands.
@@ -23,24 +28,25 @@ export function Pay(p: PayProps) {
 }
 /** Closes a bill on which nothing is left to pay, or too much was paid. */
 function Settle({ order: o, close, done }: PayProps & { order: Order }) {
-  const back = Math.max(0, -owing(o)), [method, set1] = useState(o.payments.find((p) => p.amount > 0)?.method ?? 'cash'), [paid, setPaid] = useState<{ o: Order; back: number } | null>(null), [till, guard] = useTill(), k = useStart().settings.kitchen, prints = k.print_bill || k.ask_copies;
-  if (paid) return <Done order={paid.o} back={paid.back} close={done} tel={o.customer_phone} name={o.customer_name} />;
+  const back = Math.max(0, -owing(o)), [method, set1] = useState(o.payments.find((p) => p.amount > 0)?.method ?? 'cash'), [paid, setPaid] = useState<{ o: Order; back: number; print: boolean } | null>(null), [till, guard] = useTill();
+  if (paid) return <Done first={paid.print} order={paid.o} back={paid.back} close={done} tel={o.customer_phone} name={o.customer_name} />;
   if (till) return till;
-  return <Sheet title={`Finish bill ${o.number}`} onClose={close} foot={<Act className="go lg grow" run={() => guard(async () => { const r = await post(`orders/${o.id}/pay`, { payments: [], expect: o.total, ...(back ? { give_back: { id: uid(), method } } : {}) }); putOrder(r.order); setPaid({ o: r.order, back }); void printAll([], r.order, !!back && method === 'cash').catch(oops); })}><Check size={22} />{back ? `Give back ${rs(back)}${prints ? ' and print' : ''}` : prints ? 'Finish and print the bill' : 'Finish'}</Act>}>
+  const end = (print: boolean) => guard(async () => { const r = await post(`orders/${o.id}/pay`, { payments: [], expect: o.total, ...(back ? { give_back: { id: uid(), method } } : {}) }); putOrder(r.order); setPaid({ o: r.order, back, print }); void printAll([], print ? r.order : null, !!back && method === 'cash').catch(oops); });
+  return <Sheet title={`Finish bill ${o.number}`} onClose={close} foot={<Finish end={end} about={back ? `, give back ${rs(back)}` : ''} />}>
     <div className="col gap6">{o.was !== null && <div className="sum"><span>Total before</span><span>{rs(o.was)}</span></div>}<div className="sum"><span>Total now</span><b>{rs(o.total)}</b></div><div className="sum"><span>Already paid</span><span>{rs(o.paid - o.refunded)}</span></div></div>
     <div className="due"><span>{back ? 'Give back to the customer' : 'Nothing left to pay'}</span><b>{rs(back)}</b></div>
     {!!back && <Ways value={method} set={set1} />}</Sheet>;
 }
 function Take({ draft, order, close, done }: PayProps) {
   const s = useStart(), due = order ? owing(order) : reckon(draft!, s).t.total;
-  const [method, setMethod] = useState('cash'), [given, setGiven] = useState(0), [typed, setTyped] = useState(false), [ways, setWays] = useState(1), [paid, setPaid] = useState<Order | null>(null), [back, setBack] = useState(0), [tel, setTel] = useState(order?.customer_phone ? showPhone(order.customer_phone) : draft?.phone ?? ''), [name, setName] = useState(order?.customer_name ?? draft?.name ?? ''), [ok, setOk] = useState(draft?.offers_ok ?? false);
+  const [method, setMethod] = useState('cash'), [given, setGiven] = useState(0), [typed, setTyped] = useState(false), [ways, setWays] = useState(1), [paid, setPaid] = useState<Order | null>(null), [printed, setPrinted] = useState(true), [back, setBack] = useState(0), [tel, setTel] = useState(order?.customer_phone ? showPhone(order.customer_phone) : draft?.phone ?? ''), [name, setName] = useState(order?.customer_name ?? draft?.name ?? ''), [ok, setOk] = useState(draft?.offers_ok ?? false);
   const [ref, setRef] = useState(''), [needTill, setNeedTill] = useState(false), [parts, setParts] = useState<{ id: string; method: string; amount: number; given: number; ref?: string }[]>([]);
-  if (paid) return <Done order={paid} back={back} close={done} tel={tel} name={name} />;
+  if (paid) return <Done first={printed} order={paid} back={back} close={done} tel={tel} name={name} />;
   const left = due - parts.reduce((n, p) => n + p.amount, 0), share = ways > 1 ? Math.min(left, Math.ceil(due / ways / 100) * 100) : left, methods = s.settings.sales.methods.filter((m) => m.on);
   const amount = method === 'cash' ? given : typed ? given : share, now1 = Math.min(amount, left), change = method === 'cash' ? Math.max(0, given - left) : 0, enough = now1 >= left;
   // Typing starts a new amount, unless one is being typed already. Whole rupees only.
   const press = (k: string) => { setTyped(true); setGiven((g) => { const was = typed ? g / 100 : 0; return 100 * (k === '<' ? Math.floor(was / 10) : Math.min(9_999_999, k === '00' ? was * 100 : was * 10 + Number(k))); }); };
-  const finish = async () => {
+  const finish = async (print: boolean) => {
     const mine = { id: uid(), method, amount: now1, given: method === 'cash' ? given : now1, ...(ref.trim() && method !== 'cash' ? { ref: ref.trim() } : {}) };
     if (!enough) { setParts([...parts, mine]); setRef(''); setGiven(0); setTyped(false); return; }
     const payments = [...parts, mine].filter((p) => p.amount || due === 0), who = tel.trim() ? { phone: tel, name, ...(ok ? { offers_ok: true } : {}) } : null, cash = payments.some((p) => p.method === 'cash');
@@ -58,10 +64,10 @@ function Take({ draft, order, close, done }: PayProps) {
     }
     if (!r) return;
     if (!r.jobs || r.jobs.every((j) => j.id)) putOrder(r.order);
-    setBack(payments.reduce((n, p) => n + Math.max(0, p.given - p.amount), 0)); setPaid(r.order); void printAll(r.jobs ?? [], r.order, cash).catch(oops);
+    setBack(payments.reduce((n, p) => n + Math.max(0, p.given - p.amount), 0)); setPrinted(print); setPaid(r.order); void printAll(r.jobs ?? [], print ? r.order : null, cash).catch(oops);
   };
   if (needTill) return <OpenTill close={() => setNeedTill(false)} />;
-  return <Sheet wide title={order ? `Pay order ${order.no}` : 'Take payment'} onClose={close} foot={<Act className="go lg grow" disabled={method === 'cash' ? given <= 0 && left > 0 : now1 <= 0 && left > 0} run={finish}><Check size={22} />{enough ? (s.settings.kitchen.print_bill || s.settings.kitchen.ask_copies ? 'Finish and print the bill' : 'Finish') : method === 'cash' && !now1 ? 'Enter the cash you got' : `Take ${rs(now1)}, then ${rs(left - now1)} more`}</Act>}>
+  return <Sheet wide title={order ? `Pay order ${order.no}` : 'Take payment'} onClose={close} foot={enough && (method !== 'cash' || given > 0 || left <= 0) ? <Finish end={finish} /> : <Act className="go lg grow" disabled={now1 <= 0} run={() => finish(false)}>{method === 'cash' && !now1 ? 'Enter the cash you got' : `Take ${rs(now1)}, then ${rs(left - now1)} more`}</Act>}>
     <div className="payment"><div className="col gap20">
       <div className="due"><span>{parts.length ? 'Still to pay' : 'To pay'}</span><b>{rs(left)}</b></div>
       {!!parts.length && <div className="chips">{parts.map((p) => <span key={p.id} className="tag green">{methods.find((m) => m.id === p.method)?.name} {rs(p.amount)}</span>)}</div>}
@@ -84,11 +90,11 @@ export function OpenTill({ close }: { close: () => void }) {
 }
 export const waLink = (to: string, text: string) => `https://wa.me/${to}?text=${encodeURIComponent(text)}`;
 export function billText(o: Order) { const s = now().start!.settings; return s.messages.receipt_text.replaceAll('{name}', o.customer_name || 'friend').replaceAll('{shop}', s.shop.name).replaceAll('{bill}', o.number).replaceAll('{total}', rs(o.total)).replaceAll('{link}', o.token ? `${location.origin}/r/${o.token}` : ''); }
-function Done({ order: o, back, close, tel, name }: { order: Order; back: number; close: () => void; tel: string; name: string }) {
-  const to = phone(tel), offline = !o.token, k = useStart().settings.kitchen;
+function Done({ order: o, back, close, tel, name, first }: { /** The bill was printed when the sale was finished. */ first: boolean; order: Order; back: number; close: () => void; tel: string; name: string }) {
+  const to = phone(tel), offline = !o.token, [printed, setPrinted] = useState(first), k = useStart().settings.kitchen;
   return <Sheet title="Sale complete" onClose={close} foot={<button className="btn main-btn lg grow" autoFocus onClick={close}>Next customer</button>}>
     <div className="done"><span className="tag" style={{ fontSize: 16 }}>Order {o.no}</span>{back ? <><span className="big">Give back</span><span className="give">{rs(back)}</span></> : <><span className="big">Nothing to give back</span><span className="give">{rs(o.total)}</span></>}<span className="soft">Bill {o.number}{back ? `, total ${rs(o.total)}` : ' is paid'}</span>{offline && <span className="tag amber" style={{ whiteSpace: 'normal' }}>Saved on this device. It goes to the system when the internet is back.</span>}</div>
-    <div className="two"><Act run={() => printReceipt(o, k.print_bill)}><Printer size={19} />{k.print_bill ? 'Print the bill again' : 'Print the bill'}</Act>{k.print_tickets && !!o.tickets.length && <Act run={() => printTicketAgain(o)}><Printer size={19} />Print the KOT again</Act>}{to && !offline ? <a className="btn" href={waLink(to, billText({ ...o, customer_name: name }))} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}><MessageCircle size={19} />Send on WhatsApp</a> : <button className="btn" disabled title="Needs the customer's phone number"><MessageCircle size={19} />Send on WhatsApp</button>}</div>
+    <div className="two"><Act run={() => printReceipt(o, printed).then(() => setPrinted(true))}><Printer size={19} />{printed ? 'Print the bill again' : 'Print the bill'}</Act>{k.print_tickets && !!o.tickets.length && <Act run={() => printTicketAgain(o)}><Printer size={19} />Print the KOT again</Act>}{to && !offline ? <a className="btn" href={waLink(to, billText({ ...o, customer_name: name }))} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}><MessageCircle size={19} />Send on WhatsApp</a> : <button className="btn" disabled title="Needs the customer's phone number"><MessageCircle size={19} />Send on WhatsApp</button>}</div>
     {!offline && can('pay') && <button className="btn plain sm" style={{ alignSelf: 'center' }} onClick={() => { close(); go(`/bills?open=${o.id}`); }}>Something wrong? Correct this bill</button>}
   </Sheet>;
 }

@@ -12,7 +12,12 @@ import helper from './helper.ps1.txt?raw';
 export type How = 'system' | 'windows' | 'cable' | 'picture' | 'wifi' | 'usb' | 'serial' | 'rawbt';
 export interface Printer { id: string; name: string; how: How; paper: string; cut: boolean; drawer: boolean; /** 'receipt' and the kitchen stations it prints for. */ duties: string[]; target: string; port: number }
 const KEY = 'printers';
-let list: Printer[] = (() => { try { return JSON.parse(localStorage.getItem(KEY) ?? '[]'); } catch { return []; } })();
+export const isAndroid = () => /Android/i.test(navigator.userAgent);
+export const isApple = () => /iPhone|iPad|iPod/i.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+/** Phones and tablets cannot run the helper. Without a printer of their own, the counter prints for them. */
+export const isMobile = () => isAndroid() || isApple();
+const NEEDS: How[] = ['windows', 'wifi', 'cable', 'picture'];
+let list: Printer[] = (() => { try { return (JSON.parse(localStorage.getItem(KEY) ?? '[]') as Printer[]).filter((p) => !isMobile() || !NEEDS.includes(p.how)); } catch { return []; } })();
 const hear = new Set<() => void>();
 export function savePrinters(x: Printer[]) { list = x; localStorage.setItem(KEY, JSON.stringify(x)); hear.forEach((f) => f()); void takeWaiting(); }
 export const usePrinters = () => useSyncExternalStore((f) => { hear.add(f); return () => hear.delete(f); }, () => list);
@@ -21,7 +26,6 @@ export const printers = () => list;
 export const stationsHere = () => [...new Set(list.flatMap((p) => p.duties))].filter((d) => d !== 'receipt');
 export const hasReceipt = () => list.some((p) => p.duties.includes('receipt'));
 
-export const isAndroid = () => /Android/i.test(navigator.userAgent);
 export const helperFile = () => new Blob([helper.replace('__ORIGIN__', location.origin).replace(/\r?\n/g, '\r\n')], { type: 'application/octet-stream' });
 const b64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s); };
 
@@ -141,18 +145,25 @@ async function deliver(papers: Paper[], kick: boolean): Promise<Set<string>> {
   return ok;
 }
 const times = (n: number, make: (copy: string) => Paper) => Array.from({ length: n }, (_, i) => make(i ? String(i + 1) : ''));
+/** Sends a bill, or the kitchen tickets, to the device at the counter that has the printer. If none answers, it can still be printed here. */
+async function atCounter(o: Order, what: 'sale' | 'receipt' | 'tickets', n = 1, kick = false) {
+  const { ids } = await post(`orders/${o.id}/print`, { here: false, what, n, kick }) as { ids: string[] };
+  toast('It prints at the counter');
+  setTimeout(() => void post('jobs/left', { ids }).then(({ left }) => { if (left) toast('No printer at the counter answers. Open this system on the counter computer.', true, what === 'tickets' ? undefined : { label: 'Print here', run: () => void post('jobs/end', { ids, ok: true }).then(() => deliver(receiptPapers(o, now().start!.settings, n, what === 'receipt'), false)).catch(oops) }); }, () => {}), 8000);
+}
+const byCounter = (o: Order) => isMobile() && !hasReceipt() && !!o.token && now().online;
 const receiptPapers = (o: Order, s: Settings, n: number, again = false) => times(n, (copy) => ({ duty: 'receipt', ops: receipt(o, s, { copy, again }) }));
 /** The papers for some printing jobs. Dishes of one order that go to the same printer share one ticket, unless the settings say otherwise. */
 function jobPapers(jobs: Job[], s: Settings, n: number, again = false): { papers: Paper[]; jobs: Job[] }[] {
   const out: { papers: Paper[]; jobs: Job[] }[] = [], tickets = new Map<string, Job[]>();
   for (const j of jobs) {
-    if (j.kind === 'bill' || j.kind === 'receipt') { out.push({ jobs: [j], papers: receiptPapers(j.order, s, 1, j.kind === 'receipt') }); continue; }
-    const seq = j.order.tickets.find((x) => x.id === j.ticket_id)?.seq ?? 0, key = [j.order.id, j.kind, j.kind === 'cancel' ? j.at : seq, s.kitchen.split_tickets ? j.station : printerFor(j.station)?.id ?? j.station].join();
+    if (j.kind === 'bill' || j.kind === 'receipt' || j.kind === 'sale') { out.push({ jobs: [j], papers: receiptPapers(j.order, s, j.n ?? 1, j.kind === 'receipt') }); continue; }
+    const seq = j.order.tickets.find((x) => x.id === j.ticket_id)?.seq ?? 0, key = [j.order.id, j.kind, j.kind === 'cancel' ? j.at : seq, !!j.again, s.kitchen.split_tickets ? j.station : printerFor(j.station)?.id ?? j.station].join();
     tickets.set(key, [...(tickets.get(key) ?? []), j]);
   }
   for (const group of tickets.values()) {
     const [j] = group, cancel = j.kind === 'cancel', t = j.order.tickets.find((x) => x.id === j.ticket_id), lines = group.flatMap((g) => cancel ? g.lines ?? [] : g.order.lines.filter((l) => l.ticket_id === g.ticket_id && !l.cancelled)), stations = [...new Set(group.map((g) => g.station))];
-    out.push({ jobs: group, papers: !lines.length ? [] : times(cancel ? 1 : n, (copy) => ({ duty: j.station, also: stations.slice(1), ops: ticket(j.order, lines, s, { station: stations, at: t?.at ?? j.at, by: t?.by_name ?? '', seq: t?.seq ?? 1, copy, again, cancel: cancel ? j.reason ?? '' : undefined }) })) });
+    out.push({ jobs: group, papers: !lines.length ? [] : times(cancel ? 1 : j.n ?? n, (copy) => ({ duty: j.station, also: stations.slice(1), ops: ticket(j.order, lines, s, { station: stations, at: t?.at ?? j.at, by: t?.by_name ?? '', seq: t?.seq ?? 1, copy, again: again || j.again, cancel: cancel ? j.reason ?? '' : undefined }) })) });
   }
   return out;
 }
@@ -163,12 +174,14 @@ export const onAsk = (f: typeof askFor) => { askFor = f; };
 const held = new Set<string>();
 /** After a sale: the bill, the kitchen tickets, and the drawer, in one go so one printer gets one job. `quiet`: nobody here asked for it, so nobody is asked how many. */
 export async function printAll(jobs: Job[], bill: Order | null, kick = false, quiet = false) {
-  const s = now().start!.settings, k = s.kitchen; let n: Copies = { bill: k.print_bill ? k.bill_count : 0, ticket: k.ticket_count };
+  const s = now().start!.settings, k = s.kitchen; let n: Copies = { bill: k.bill_count, ticket: k.ticket_count };
   jobs.forEach((j) => held.add(j.id));
   if (k.ask_copies && !quiet && askFor && (bill || jobs.some((j) => j.kind === 'ticket'))) {
     if (kick) { void deliver([], true); kick = false; }
     n = await new Promise((done) => askFor!({ bill: bill && n.bill, ticket: jobs.some((j) => j.kind === 'ticket') ? n.ticket : null, done }));
   }
+  if (jobs.some((j) => j.kick)) kick = true;
+  if (bill && byCounter(bill)) { const o = bill; if (n.bill) await atCounter(o, 'sale', n.bill, kick); bill = null; kick = false; }
   const parts = jobPapers(jobs, s, n.ticket), papers = [...(bill ? receiptPapers(bill, s, n.bill) : []), ...parts.flatMap((p) => p.papers)];
   const ok = papers.length || kick ? await deliver(papers, kick) : new Set<string>(), good = parts.filter((p) => !p.papers.length || ok.has(p.papers[0].duty)).flatMap((p) => p.jobs), bad = jobs.filter((j) => !good.includes(j));
   bad.forEach((j) => held.delete(j.id)); await finish(good, true); await finish(bad, false);
@@ -180,14 +193,13 @@ async function finish(jobs: Job[], ok: boolean, tries = 0): Promise<void> {
 export const openDrawer = async () => { const p = list.find((x) => x.drawer && x.how !== 'system'); if (!p) throw new Error('No printer on this device is set to open the drawer. Look in Settings, Printing.'); await printOn(p, [], true); };
 export async function printReceipt(o: Order, again: boolean) {
   const s = now().start!.settings, n = s.kitchen.ask_copies && askFor ? (await new Promise<Copies>((done) => askFor!({ bill: 1, ticket: null, done }))).bill : 1;
-  if (n) await deliver(receiptPapers(o, s, n, again), false);
+  if (n && byCounter(o) && o.status === 'paid') await atCounter(o, again ? 'receipt' : 'sale', n); else if (n) await deliver(receiptPapers(o, s, n, again), false);
 }
 /** The kitchen ticket once more, with everything that is on the order now. */
 export async function printTicketAgain(o: Order) {
   const s = now().start!.settings, jobs = o.tickets.map((t): Job => ({ id: '', kind: 'ticket', station: t.station, at: t.at, order: o, ticket_id: t.id })), papers = jobPapers(jobs, s, 1, true).flatMap((p) => p.papers);
   if (!papers.length) throw new Error('This order has no kitchen ticket');
-  if (papers.some((p) => !printerFor(p.duty))) throw new Error('No printer on this device prints kitchen tickets. Look in Settings, Printing.');
-  await deliver(papers, false);
+  if (papers.some((p) => !printerFor(p.duty))) await atCounter(o, 'tickets'); else await deliver(papers, false);
 }
 export const printOps = (ops: Op[]) => deliver([{ duty: 'receipt', ops }], false);
 

@@ -21,7 +21,9 @@ export async function load(env: AppEnv, where: string, ...b: unknown[]): Promise
 export const get = async (env: AppEnv, oid: string) => { const o = (await load(env, 'id = ?1', oid))[0]; if (!o) throw new HttpError(404, 'That order no longer exists'); return o; };
 /** What the counter and the kitchen are busy with: unpaid orders, and paid ones still being cooked. */
 export const active = (env: AppEnv) => load(env, `status = 'open' OR id IN (SELECT order_id FROM tickets WHERE state <> 'served' AND at > ${Date.now() - 12 * 36e5})`);
-export const waiting = async (env: AppEnv) => (await one<{ n: number }>(env, 'SELECT count(*) n FROM print_jobs WHERE done = 0 AND at > ?', Date.now() - 6 * 36e5))!.n;
+export const waiting = async (env: AppEnv) => (await one<{ n: number }>(env, 'SELECT count(*) n FROM print_jobs WHERE done = 0 AND at > ?', Date.now() - LATE))!.n;
+/** Older papers no longer come out by themselves: nobody wants the tickets of an hour ago when a printer comes back. */
+const LATE = 30 * 60e3;
 
 export async function shown(c: Ctx, oid: string): Promise<Order> {
   const [o, w] = await Promise.all([get(c.env, oid), waiting(c.env)]);
@@ -114,7 +116,7 @@ export async function make(c: Ctx, b: Record<string, any>, web?: Agreed): Promis
   if (!wanted.length) throw new HttpError(400, 'Add at least one dish');
   if (offline && !can(c, 'pay')) throw new HttpError(403, 'You are not allowed to do this');
   const at = offline ? int(offline.at, 'Time', Date.now() - 7 * 864e5, Date.now() + 6e5) : Date.now(), day = today(s, at), who = await customer(c, b.customer), where = await place(c, b, type);
-  const sent = send(c, s, m, oid, wanted, 1, { offline: !!offline }), fee = type === 'deliver' ? optInt(b.delivery_fee, 'Delivery fee') ?? s.sales.delivery_fee : 0;
+  const sent = send(c, s, m, oid, wanted, 1, { offline: !!offline }), via = type === 'take' ? str(b.via, 'Kind of delivery', 24) : '', fee = type === 'deliver' ? optInt(b.delivery_fee, 'Delivery fee') ?? s.sales.delivery_fee : via ? optInt(b.delivery_fee, 'Delivery charge') ?? 0 : 0;
   const net = totals(sent.lines, type, null, fee, rulesOf(s, m.offers), at), hand = offline ? { manual: b.manual ?? null, by: '' } : await byHand(c, s, b.manual, net.subtotal - net.offerTotal);
   const t = await reckon(c, s, { id: oid, type, manual: hand.manual, delivery_fee: fee }, sent.lines, m.offers, web?.at ?? at), expect = web ? web.total : optInt(b.expect, 'Total');
   if ((offline || web) && expect !== null && expect !== t.total) { t.rounding += expect - t.total; t.total = expect; } // The customer already paid this. The history says it differed.
@@ -124,6 +126,7 @@ export async function make(c: Ctx, b: Record<string, any>, web?: Agreed): Promis
   const cols = 'id, day, type, table_id, table_name, guests, customer_id, customer_name, customer_phone, address, note, token, manual, manual_reason, delivery_fee, opened_by, opened_by_id, opened_at, subtotal, offers, offer_total, manual_total, charges, rounding, total';
   const vals = [oid, day, type, where.table_id, where.table_name, where.guests, who.id, who.name, who.phone, who.address, str(b.note, 'Note', 300), random(12), JSON.stringify(hand.manual), str(b.manual_reason, 'Reason', 100), fee, c.user.name, c.user.id, at, ...sums(t)];
   const rest = [...sent.list];
+  if (via) rest.push(stmt(c.env, 'UPDATE orders SET via = ? WHERE id = ?', via, oid));
   if (hand.manual) rest.push(audit(c, 'Discount by hand', `${rs(t.manual)}${hand.by ? `, allowed by ${hand.by}` : ''}`, oid));
   if (offline && t.rounding) rest.push(audit(c, 'Bill made without internet', `${no}: the total differed by ${rs(t.rounding)}`, oid));
   if (web) rest.push(stmt(c.env, 'UPDATE orders SET web = 1 WHERE id = ?', oid), ...web.more);
@@ -162,10 +165,11 @@ export async function edit(c: Ctx) {
   const type = b.type === undefined ? o.type : oneOf(b.type, Object.keys(TYPES) as OrderType[], 'Kind of order');
   const where = b.table_id === undefined && b.type === undefined && b.guests === undefined ? { table_id: o.table_id, table_name: o.table_name, guests: o.guests } : await place(c, { table_id: b.table_id === undefined ? o.table_id : b.table_id, guests: b.guests ?? o.guests }, type);
   const who = b.customer === undefined ? { id: o.customer_id, name: o.customer_name, phone: o.customer_phone, address: o.address, list: [] } : await customer(c, b.customer);
-  const fee = type !== 'deliver' ? 0 : b.delivery_fee === undefined ? (o.type === 'deliver' ? o.delivery_fee : s.sales.delivery_fee) : int(b.delivery_fee, 'Delivery fee');
+  const via = type !== 'take' ? '' : b.via === undefined ? o.via : str(b.via, 'Kind of delivery', 24);
+  const fee = type === 'take' ? (!via ? 0 : b.delivery_fee === undefined ? (o.type === 'take' ? o.delivery_fee : 0) : int(b.delivery_fee, 'Delivery charge')) : type !== 'deliver' ? 0 : b.delivery_fee === undefined ? (o.type === 'deliver' ? o.delivery_fee : s.sales.delivery_fee) : int(b.delivery_fee, 'Delivery fee');
   const hand = b.manual === undefined ? { manual: o.manual, by: '' } : await byHand(c, s, b.manual, o.subtotal - o.offer_total), reason = b.manual === undefined ? o.manual_reason : str(b.manual_reason, 'Reason', 100);
   const t = await reckon(c, s, { ...o, type, manual: hand.manual, delivery_fee: fee }, o.lines, m.offers);
-  const list = [...who.list, ...(type === 'deliver' ? [phoneTrip(c, o.id, Date.now(), b.trip)] : [stmt(c.env, `DELETE FROM deliveries WHERE id = ? AND source = 'phone' AND state = 'accepted' AND money <> 'rider' AND NOT EXISTS (SELECT 1 FROM slips WHERE delivery_id = deliveries.id)`, o.id)]), ...update(c.env, o, t, ', type = ?, table_id = ?, table_name = ?, guests = ?, customer_id = ?, customer_name = ?, customer_phone = ?, address = ?, note = ?, delivery_fee = ?, manual = ?, manual_reason = ?', type, where.table_id, where.table_name, where.guests, who.id, who.name, who.phone, who.address, b.note === undefined ? o.note : str(b.note, 'Note', 300), fee, JSON.stringify(hand.manual), hand.manual ? reason : '')];
+  const list = [...who.list, ...(type === 'deliver' ? [phoneTrip(c, o.id, Date.now(), b.trip)] : [stmt(c.env, `DELETE FROM deliveries WHERE id = ? AND source = 'phone' AND state = 'accepted' AND money <> 'rider' AND NOT EXISTS (SELECT 1 FROM slips WHERE delivery_id = deliveries.id)`, o.id)]), ...update(c.env, o, t, ', type = ?, table_id = ?, table_name = ?, guests = ?, customer_id = ?, customer_name = ?, customer_phone = ?, address = ?, note = ?, delivery_fee = ?, via = ?, manual = ?, manual_reason = ?', type, where.table_id, where.table_name, where.guests, who.id, who.name, who.phone, who.address, b.note === undefined ? o.note : str(b.note, 'Note', 300), fee, via, JSON.stringify(hand.manual), hand.manual ? reason : '')];
   if (b.manual !== undefined) list.push(audit(c, hand.manual ? 'Discount by hand' : 'Discount taken off', `${o.number}: ${rs(t.manual)}${reason ? `, ${reason}` : ''}${hand.by ? `, allowed by ${hand.by}` : ''}`, o.id));
   await save(c.env, list);
   return { order: await shown(c, o.id) };
@@ -369,17 +373,22 @@ export async function ticket(c: Ctx) {
   return { order: await shown(c, t.order_id) };
 }
 
-/** Prints the bill to show the customer, or a receipt again: here, or on the counter's printer when this device has none. */
+/** Prints the bill to show the customer, a bill just paid, a paid one again, or the kitchen tickets again: here, or on the counter's printer when this device has none. */
 export async function printBill(c: Ctx) {
-  const o = await get(c.env, id(c.params[0])), kind = o.status === 'paid' ? 'receipt' : 'bill';
-  if (kind === 'receipt' && !can(c, 'pay')) throw new HttpError(403, 'Only the cashier can print a paid bill again');
-  const list: D1PreparedStatement[] = [];
+  const o = await get(c.env, id(c.params[0])), b = c.body, tickets = b.what === 'tickets', kind = tickets ? 'ticket' : o.status !== 'paid' ? 'bill' : b.what === 'sale' ? 'sale' : 'receipt';
+  if ((kind === 'receipt' || kind === 'sale') && !can(c, 'pay')) throw new HttpError(403, 'Only the cashier can print a paid bill');
+  const list: D1PreparedStatement[] = [], ids: string[] = [], add = (k: string, station: string, ticket: string, extra: object) => { const jid = crypto.randomUUID(); ids.push(jid); list.push(job(c.env, jid, k, station, o.id, ticket, extra, false)); };
   if (kind === 'bill' && !o.bill_at) list.push(stmt(c.env, 'UPDATE orders SET bill_at = ? WHERE id = ?', Date.now(), o.id));
   if (kind === 'receipt') list.push(audit(c, 'Printed a receipt again', o.number, o.id));
-  if (!c.body.here) list.push(job(c.env, crypto.randomUUID(), kind, 'receipt', o.id, '', {}, false));
+  if (tickets) for (const t of o.tickets) add('ticket', t.station, t.id, { again: true, n: 1 });
+  else if (!b.here) add(kind, 'receipt', '', { n: optInt(b.n, 'Copies', 1, 9) ?? 1, kick: kind === 'sale' && !!b.kick });
   if (list.length) await save(c.env, list);
-  if (!c.body.here) tell(c, { t: 'jobs' });
-  return { order: await shown(c, o.id) };
+  if (ids.length) tell(c, { t: 'jobs' });
+  return { order: await shown(c, o.id), ids };
+}
+/** How many of these no printer has taken yet. */
+export async function leftJobs(c: Ctx) {
+  return { left: (await one<{ n: number }>(c.env, 'SELECT count(*) n FROM print_jobs WHERE done = 0 AND taken_at IS NULL AND id IN (SELECT value FROM json_each(?))', JSON.stringify(arr(c.body.ids, 'Prints', 100).map((x) => id(x)))))!.n };
 }
 
 async function jobs(env: AppEnv, ids: string[]): Promise<Job[]> {
@@ -389,7 +398,7 @@ async function jobs(env: AppEnv, ids: string[]): Promise<Job[]> {
 }
 /** A device that has printers takes what is waiting. One that took something and went silent for two minutes loses it again. */
 export async function takeJobs(c: Ctx) {
-  const now = Date.now(), ids = await all(c.env, `UPDATE print_jobs SET taken_at = ?1 WHERE done = 0 AND at > ?2 AND (taken_at IS NULL OR taken_at < ?3) AND station IN (SELECT value FROM json_each(?4)) RETURNING id`, now, now - 6 * 36e5, now - 120e3, JSON.stringify(strs(c.body.stations, 'Printers', 12, 64)));
+  const now = Date.now(), ids = await all(c.env, `UPDATE print_jobs SET taken_at = ?1 WHERE done = 0 AND at > ?2 AND (taken_at IS NULL OR taken_at < ?3) AND station IN (SELECT value FROM json_each(?4)) RETURNING id`, now, now - LATE, now - 120e3, JSON.stringify(strs(c.body.stations, 'Printers', 12, 64)));
   return jobs(c.env, ids.map((x) => x.id));
 }
 export async function endJobs(c: Ctx) {
@@ -399,7 +408,7 @@ export async function endJobs(c: Ctx) {
 }
 
 export async function bills(c: Ctx) {
-  const p = c.url.searchParams, q = str(p.get('q'), 'Search', 60), s = await settings(c.env), cols = 'id, day, no, number, type, table_name, customer_name, customer_phone, status, total, paid, refunded, let_go, fixed, opened_at, closed_at, opened_by, closed_by, cancel_reason';
+  const p = c.url.searchParams, q = str(p.get('q'), 'Search', 60), s = await settings(c.env), cols = 'id, day, no, number, type, table_name, customer_name, customer_phone, status, total, paid, refunded, let_go, fixed, opened_at, closed_at, opened_by, closed_by, cancel_reason, via';
   if (q) {
     const like = `%${q.replace(/[%_]/g, '')}%`, ph = phone(q);
     return all(c.env, `SELECT ${cols} FROM orders WHERE number LIKE ?1 OR no = ?2 OR customer_name LIKE ?1 OR (?3 <> '' AND customer_phone = ?3) ORDER BY opened_at DESC LIMIT 100`, like, q.replace(/^#/, ''), ph);

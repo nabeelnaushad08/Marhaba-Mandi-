@@ -100,7 +100,7 @@ export function totals(lines: Billable[], type: OrderType, manual: Manual | null
   const amount = (c: Charge, on: number) => ({ id: c.id, name: c.name, tax: c.tax, amount: c.kind === 'percent' ? share(on, c.value) : c.value });
   const service = mine.filter((c) => !c.tax).map((c) => amount(c, net)), base = net + service.reduce((n, c) => n + c.amount, 0);
   const charges = [...service, ...mine.filter((c) => c.tax).map((c) => amount(c, base))];
-  const fee = type === 'deliver' ? delivery : 0, exact = net + charges.reduce((n, c) => n + c.amount, 0) + fee;
+  const fee = type === 'dine' ? 0 : delivery, exact = net + charges.reduce((n, c) => n + c.amount, 0) + fee;
   const total = rules.round > 1 ? Math.round(exact / rules.round) * rules.round : exact;
   return { subtotal, offers, offerTotal, manual: hand, charges, delivery: fee, rounding: total - exact, total };
 }

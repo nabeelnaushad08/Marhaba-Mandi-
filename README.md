@@ -89,3 +89,11 @@ The logo files in `web/public` (sign-in page, side bar, bills, icons, link previ
 A paid bill is never edited in silence. "Correct this bill" opens it again (`orders.fixed` counts how often, `orders.was` keeps the total before), the usual order tools change it, and paying it again collects or gives back only the difference. Sales are always `paid - refunded` of paid bills. `orders.let_go` is money given back as a kindness, which is not asked for again. Every step is in `audit` with the bill's id. The permission is `correct`: managers have it, and the owner can give it to others under Staff.
 
 Bill numbers follow `sales.numbers` in the settings (`src/numbers.ts`). `day_numbers` holds one count for each day, month or year, or `all`.
+
+## Takeaway brought by PickMe, Uber or a delivery person
+
+On a takeaway order, tap who brings it. The name goes on the bill and the kitchen ticket, and the charge is added to the same bill. The names and usual charges are in Settings, Payments and charges. "Our rider" is for the restaurant's own riders, with address and tracking.
+
+## Printing from phones
+
+Phones and tablets need no printer setup. Their bills and kitchen tickets print at the counter, as long as the system is open on the counter computer. Papers older than 30 minutes no longer come out by themselves.

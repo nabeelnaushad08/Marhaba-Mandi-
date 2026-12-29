@@ -121,7 +121,7 @@ export async function saveSettings(c: Ctx) {
     const methods = arr(x.methods, 'Payment ways', 12).map((m) => ({ id: id(m.id), name: S(m.name, 'Payment way', 30, true), on: !!m.on || m.id === 'cash' }));
     if (!methods.some((m) => m.id === 'cash')) throw new HttpError(400, 'Cash cannot be removed');
     now.sales = {
-      prefix, numbers, start_hour: int(x.start_hour, 'Start of the day', 0, 12), round: int(x.round, 'Rounding', 1, 10000), methods, delivery_fee: int(x.delivery_fee, 'Delivery fee'), notes: strs(x.notes, 'Quick notes', 30, 40), reasons: strs(x.reasons, 'Reasons', 20, 60), free_discount: int(x.free_discount, 'Discount limit', 0, 10000),
+      prefix, numbers, start_hour: int(x.start_hour, 'Start of the day', 0, 12), round: int(x.round, 'Rounding', 1, 10000), methods, delivery_fee: int(x.delivery_fee, 'Delivery fee'), sources: arr(x.sources ?? now.sales.sources, 'Kinds of delivery', 8).map((k) => ({ id: id(k.id), name: S(k.name, 'Name', 24, true), fee: int(k.fee, 'Delivery charge') })), notes: strs(x.notes, 'Quick notes', 30, 40), reasons: strs(x.reasons, 'Reasons', 20, 60), free_discount: int(x.free_discount, 'Discount limit', 0, 10000),
       charges: arr(x.charges, 'Charges', 8).map((h) => ({ id: id(h.id), name: S(h.name, 'Charge', 30, true), kind: oneOf(h.kind, ['percent', 'amount'] as const, 'Kind'), value: int(h.value, 'Charge', 0, h.kind === 'percent' ? 10000 : 1e8), types: types(h.types), on: !!h.on, tax: !!h.tax })),
     };
   }

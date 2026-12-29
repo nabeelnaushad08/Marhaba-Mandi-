@@ -11,13 +11,14 @@ export interface Order {
   customer_id: string | null; customer_name: string; customer_phone: string; address: string; note: string;
   status: 'open' | 'paid' | 'cancelled'; rev: number; token: string;
   subtotal: number; offers: Applied[]; offer_total: number; manual: Manual | null; manual_reason: string; manual_total: number;
-  charges: (Applied & { tax: boolean })[]; delivery_fee: number; rounding: number; total: number; paid: number; refunded: number;
+  charges: (Applied & { tax: boolean })[]; delivery_fee: number; /** Who brings a takeaway order, such as PickMe. */ via: string; rounding: number; total: number; paid: number; refunded: number;
   opened_by: string; opened_by_id: string; opened_at: number; bill_at: number | null; closed_at: number | null; closed_by: string; cancel_reason: string;
   /** How many times it was opened again after it was closed, its total before that, and money given back that is not owed again. */ fixed: number; was: number | null; let_go: number; /** 1: ordered by the customer on the website. */ web: number;
   lines: Line[]; tickets: Ticket[]; payments: Payment[];
 }
-export type JobKind = 'ticket' | 'cancel' | 'bill' | 'receipt';
-export interface Job { id: string; kind: JobKind; station: string; at: number; order: Order; ticket_id: string; lines?: Line[]; reason?: string }
+/** sale: a bill just paid on a device without a printer. receipt: a paid bill once more. */
+export type JobKind = 'ticket' | 'cancel' | 'bill' | 'receipt' | 'sale';
+export interface Job { id: string; kind: JobKind; station: string; at: number; order: Order; ticket_id: string; lines?: Line[]; reason?: string; n?: number; kick?: boolean; again?: boolean }
 export interface Shift { id: string; opened_at: number; opened_by: string; float: number; closed_at: number | null; closed_by: string; counted: number | null; expected: number | null; note: string }
 export interface Customer { id: string; name: string; phone: string; address: string; note: string; birthday: string; offers_ok: number; visits: number; spent: number; last_at: number | null; groups: string[] }
 export interface CustomerGroup { id: string; name: string }

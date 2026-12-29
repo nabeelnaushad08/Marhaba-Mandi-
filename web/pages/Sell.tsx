@@ -69,7 +69,7 @@ export function Sums({ t, manual }: { t: Totals; manual?: Draft['manual'] }) {
     {t.offers.map((o) => <div className="sum off" key={o.id}><span>{o.name}</span><span>-{rs(o.amount)}</span></div>)}
     {!!t.manual && <div className="sum off"><span>Discount{manual?.kind === 'percent' && ` ${pct(manual.value)}`}</span><span>-{rs(t.manual)}</span></div>}
     {t.charges.map((c) => <div className="sum" key={c.id}><span>{c.name}</span><span>{rs(c.amount)}</span></div>)}
-    {!!t.delivery && <div className="sum"><span>Delivery</span><span>{rs(t.delivery)}</span></div>}{!!t.rounding && <div className="sum"><span>Rounding</span><span>{rs(t.rounding)}</span></div>}
+    {!!t.delivery && <div className="sum"><span>Delivery charge</span><span>{rs(t.delivery)}</span></div>}{!!t.rounding && <div className="sum"><span>Rounding</span><span>{rs(t.rounding)}</span></div>}
     <div className="sum total"><span>Total</span><span>{rs(t.total)}</span></div></>;
 }
 
@@ -89,7 +89,8 @@ function Bill({ edit, show, hide }: { edit: (p: DraftPick) => void; show: boolea
       <div className="row"><h2 className="grow">{into ? `Add to order ${into.no}` : 'New order'}</h2>{!into && !empty && <button className="btn sm plain" onClick={() => { hold(); toast('The order is on hold. The kitchen does not have it yet.'); }}><Pause size={17} />Hold</button>}{(!empty || into) && <button className="btn sm danger plain" onClick={() => { setDraft(fresh({ type: d.type })); if (into) go(fixing ? `/bills?open=${into.id}` : '/tables'); }}><Trash2 size={17} />{into ? 'Leave' : 'Clear'}</button>}<button className="btn icon sm plain bill-close" aria-label="Back to the dishes" onClick={hide} style={{ display: show ? undefined : 'none' }}><X size={22} /></button></div>
       {!into && !!held.length && <div className="chips">{held.map((h) => { const n = h.picks.reduce((x, p) => x + p.qty, 0); return <button key={h.id} className="chip" title="Go on with this order" onClick={() => takeBack(h.id)}><Play size={15} />{h.name || s.tables.find((x) => x.id === h.table_id)?.name || TYPES[h.type]}, {n} {n === 1 ? 'dish' : 'dishes'}</button>; })}</div>}
       {into ? <p className="soft">{into.table_name || into.customer_name || 'Order'}, already {rs(into.total)}</p> : <>
-        <Seg label="Kind of order" value={d.type} set={(type: OrderType) => setDraft({ type, ...(type === 'dine' ? {} : { table_id: null }) })} list={[['dine', 'Dine in'], ['take', 'Takeaway'], ['deliver', 'Delivery']]} />
+        <Seg label="Kind of order" value={d.type === 'deliver' ? 'take' : d.type} set={(type: OrderType) => setDraft({ type, ...(type === 'dine' ? {} : { table_id: null }) })} list={[['dine', 'Dine in'], ['take', 'Takeaway']]} />
+        {d.type !== 'dine' && <Brings type={d.type} via={d.via} fee={d.delivery_fee} pick={(x) => { setDraft(x); if (x.type === 'deliver') open('guest'); }} />}
         <div className="row">
           {d.type === 'dine' && <button className={'pick' + (table ? '' : ' want')} onClick={() => open('table')}><Armchair size={18} /><span className="cut grow">{table ? table.name : 'Choose a table'}</span><ChevronDown size={16} /></button>}
           <button className="pick" onClick={() => open('guest')}>{d.type === 'deliver' ? <Bike size={18} /> : <UserRound size={18} />}<span className="cut grow">{d.name || (d.phone ? d.phone : d.type === 'deliver' ? 'Name and address' : 'Customer')}</span></button>
@@ -125,6 +126,12 @@ export function Tables({ value, pick, close, guests, title = 'Choose a table' }:
     <div className="row"><span className="b">Guests</span><Step n={n} min={0} set={setN} /></div>
     {areas.map((a) => <div className="col" key={a}><h3>{a}</h3><div className="portions">{s.tables.filter((t) => t.area === a).map((t) => { const busy = s.orders.filter((o) => o.status === 'open' && o.table_id === t.id).length; return <button key={t.id} className={'opt' + (t.id === value ? ' on' : '')} onClick={() => pick(t.id, n)}><b>{t.name}</b><span className="soft small">{busy ? <span className="tag amber">In use</span> : `${t.seats} seats`}</span></button>; })}</div></div>)}
   </Sheet>;
+}
+/** Who brings a takeaway order: one tap, and the charge can be changed beside it. */
+export function Brings({ type, via, fee, pick }: { type: OrderType; via: string; fee: number | null; pick: (x: { type: 'take' | 'deliver'; via: string; delivery_fee: number | null }) => void }) {
+  const list = useStart().settings.sales.sources;
+  return <div className="brings"><div className="chips" role="group" aria-label="Who brings it?"><button className={'chip' + (type === 'take' && !via ? ' on' : '')} aria-pressed={type === 'take' && !via} onClick={() => pick({ type: 'take', via: '', delivery_fee: null })}>Collected</button>{list.map((k) => <button key={k.id} className={'chip' + (type === 'take' && via === k.name ? ' on' : '')} aria-pressed={type === 'take' && via === k.name} onClick={() => pick({ type: 'take', via: k.name, delivery_fee: k.fee })}>{k.name}</button>)}<button className={'chip' + (type === 'deliver' ? ' on' : '')} aria-pressed={type === 'deliver'} onClick={() => pick({ type: 'deliver', via: '', delivery_fee: null })}>Our rider</button></div>
+    {type === 'take' && via && <label className="row"><span className="grow">{via === 'Delivery' ? 'Delivery charge' : `${via} charge`} (Rs)</span><div style={{ width: 110 }}><Money aria-label="Delivery charge in rupees" cents={fee ?? 0} set={(v) => pick({ type: 'take', via, delivery_fee: v ?? 0 })} /></div></label>}</div>;
 }
 type Person = Pick<Draft, 'name' | 'phone' | 'address' | 'offers_ok' | 'delivery_fee'> & Partial<Pick<Draft, 'pay_plan' | 'lat' | 'lng'>>;
 export function Guest({ type, value, save, close, fixedFee }: { type: OrderType; value: Person; /** The bill is closed, so its fee stays. */ fixedFee?: boolean; save: (x: Person) => void; close: () => void }) {
