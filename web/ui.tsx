@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Delete, Minus, Plus, X } from 'lucide-react';
 import { type Perm } from '../shared/access';
 import { Refused, get, pinKey } from './api';
-import { now, oops, set as put, use } from './store';
+import { closeToast, now, oops, set as put, use } from './store';
 
 export function Sheet({ title, onClose, children, foot, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; foot?: ReactNode; wide?: boolean }) {
   const box = useRef<HTMLDivElement>(null);
@@ -96,4 +96,4 @@ export function Sure({ run, children, ask, yes = 'Yes, remove', className = '' }
   if (!on) return <button type="button" className={'btn danger ' + className} onClick={() => set(true)}>{children}</button>;
   return <div className="row wrap" style={{ background: 'var(--red-tint)', borderRadius: 12, padding: '10px 12px' }}><span className="grow" style={{ minWidth: 160 }}>{ask}</span><button type="button" className="btn sm" onClick={() => set(false)}>No, keep it</button><Act className="sm danger-fill" run={run}>{yes}</Act></div>;
 }
-export function Toasts() { const t = use((s) => s.toasts); return <div className="toasts" aria-live="assertive">{t.map((x) => <div key={x.id} className={'toast' + (x.bad ? ' bad' : '')} role="status">{x.text}{x.act && <button onClick={() => { x.act!.run(); put({ toasts: now().toasts.filter((y) => y.id !== x.id) }); }}>{x.act.label}</button>}</div>)}</div>; }
+export function Toasts() { const t = use((s) => s.toasts); return <div className="toasts" aria-live="assertive">{t.map((x) => <div key={x.id} className={'toast' + (x.bad ? ' bad' : '')} role="status"><span className="grow">{x.text}</span>{x.act && <button onClick={() => { x.act!.run(); closeToast(x.id); }}>{x.act.label}</button>}<button className="shut" aria-label="Close this message" onClick={() => closeToast(x.id)}><X size={18} /></button></div>)}</div>; }

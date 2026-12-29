@@ -12,6 +12,7 @@ import { type Found, type How, type Printer, HELPER, helperFile, isAndroid, isMo
 import { Act, Empty, Field, Money, Pin, Seg, Sheet, Step, Sure, Switch, Text } from '../ui';
 import { Paper } from './Paper';
 import { Upload } from './Menu';
+import { Credit } from '../Credit';
 import OnlineTab from './OnlineSettings';
 
 const TABS: [string, string, typeof Store, boolean?][] = [['printing', 'Printing', PrinterIcon], ['shop', 'Restaurant and logo', Store, true], ['numbers', 'Bill numbers', Hash, true], ['bill', 'Bill wording', ReceiptIcon, true], ['money', 'Payments and charges', Banknote, true], ['online', 'Online orders and delivery', Globe, true], ['kitchen', 'Kitchen', ChefHat, true], ['tables', 'Tables', Armchair, true], ['staff', 'Staff and devices', Users, true], ['whatsapp', 'WhatsApp', MessageCircle, true], ['backup', 'Backup', CloudUpload, true], ['history', 'History', History, true]];
@@ -19,7 +20,7 @@ const save = async (x: Partial<All>) => { await put('settings', x); await refres
 export default function Settings() {
   const tab = use((s) => s.path).split('/')[2] || 'printing', mine = TABS.filter((t) => !t[3] || can('settings')), Page = { printing: Printing, shop: Shop, numbers: NumbersTab, bill: Bill, money: MoneyTab, online: OnlineTab, kitchen: KitchenTab, tables: TablesTab, staff: StaffTab, whatsapp: WhatsApp, backup: Backup, history: HistoryTab }[tab] ?? Printing;
   useEffect(() => { const q = new URLSearchParams(location.search).get('said'); if (q) { toast(q); history.replaceState(null, '', location.pathname); } }, []);
-  return <div className="page"><div className="inner"><h1>Settings</h1><div className="set"><nav className="set-nav" aria-label="Settings">{mine.map(([k, l, I]) => <button key={k} className={k === tab ? 'on' : ''} aria-current={k === tab ? 'page' : undefined} onClick={() => go('/settings/' + k)}><I size={19} />{l}</button>)}</nav><div className="col gap20" style={{ minWidth: 0 }}><Page key={tab} /></div></div></div></div>;
+  return <div className="page"><div className="inner"><h1>Settings</h1><div className="set"><nav className="set-nav" aria-label="Settings">{mine.map(([k, l, I]) => <button key={k} className={k === tab ? 'on' : ''} aria-current={k === tab ? 'page' : undefined} onClick={() => go('/settings/' + k)}><I size={19} />{l}</button>)}</nav><div className="col gap20" style={{ minWidth: 0 }}><Page key={tab} /></div></div><Credit /></div></div>;
 }
 
 /** A made-up order, for previews and the test print. */

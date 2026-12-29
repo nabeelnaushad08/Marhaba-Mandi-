@@ -7,6 +7,7 @@ import { ROLES, type Role } from '../../shared/access';
 import { get, passwordKey, pinKey, post } from '../api';
 import { oops, paint, refresh } from '../store';
 import { Act, Pin, Text } from '../ui';
+import { Credit } from '../Credit';
 
 interface State { setup: boolean; device: { name: string } | null; staff: { id: string; name: string; role: Role }[]; shop: Shop }
 export default function Door() {
@@ -29,6 +30,7 @@ export default function Door() {
       {d && !d.setup && view === 'staff' && who && <><div className="row"><button className="btn icon" aria-label="Back" onClick={() => pick(null)}><ArrowLeft size={20} /></button><h1>{who.name}</h1></div><Pin onPin={async (p) => { await post('pin', { user_id: who.id, key: await pinKey(who.id, p) }); await refresh(); }} /></>}
       {d && !d.setup && view === 'owner' && <Owner back={d.device && d.staff.length ? () => go('staff') : undefined} code={d.device ? undefined : () => go('code')} />}
       {d && view === 'code' && <Code back={() => go('owner')} done={load} />}
+      <Credit />
     </div></div>
   </div>;
 }

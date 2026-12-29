@@ -1,4 +1,5 @@
 // Where customers order: the menu, their order, where it goes and how they pay. Made for a phone in one hand.
+import { Credit } from '../Credit';
 import { useEffect, useMemo, useState } from 'react';
 import { Banknote, Bike, ChevronRight, Clock, CreditCard, Landmark, MapPin, Phone, ShoppingBag } from 'lucide-react';
 import { type Group, type Item, type Offer, type Pick, type Category, phone, priced, rs, totals } from '../../shared/calc';
@@ -40,7 +41,7 @@ export default function Shop() {
     <nav className="shop-cats" aria-label="Kinds of dishes">{m.categories.map((c) => <a key={c.id} className="chip" href={`#c-${c.id}`} onClick={(e) => { e.preventDefault(); document.getElementById(`c-${c.id}`)?.scrollIntoView({ behavior: 'smooth' }); }}>{c.name}</a>)}</nav>
     {m.categories.map((c) => <section key={c.id} id={`c-${c.id}`} className="shop-kind"><h2>{c.name}</h2><div>{m.items.filter((i) => i.category_id === c.id).sort((a, b) => b.available - a.available || a.sort - b.sort).map((i) => { const k = good.filter((x) => x.p.item_id === i.id).reduce((q, x) => q + x.p.qty, 0); return <button key={i.id} className={'shop-dish' + (i.available ? '' : ' off')} disabled={!i.available} onClick={() => show({ item: i })}>
       <span className="grow"><span className="b">{i.name}</span>{i.about && <span className="soft small two-lines">{i.about}</span>}<span className="price">{i.available ? `${i.portions.length > 1 ? 'from ' : ''}${rs(low(i))}` : 'Sold out today'}{i.tags.includes('popular') && !!i.available && <span className="tag amber">Popular</span>}</span></span><span className="shot2"><Pic src={i.picture} name={i.name} />{!!k && <span className="in">{k}</span>}</span></button>; })}</div></section>)}
-    <footer className="soft small center">{m.shop.address}</footer>
+    <footer className="soft small center">{m.shop.address}<Credit /></footer>
     {!!n && <button className="shop-bar" onClick={() => { setCheckout(true); scrollTo(0, 0); }}><span className="qty">{n}</span><span className="grow">See my order</span><span>{rs(sub)}</span></button>}
     {open && <Dish {...open} m={m} close={() => show(null)} save={(p) => { add(p); show(null); }} />}<Toasts /></main>;
 }

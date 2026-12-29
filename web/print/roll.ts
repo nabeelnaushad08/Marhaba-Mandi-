@@ -4,9 +4,9 @@ import { LOGO } from '../../shared/settings';
 import qrcode from 'qrcode-generator';
 
 export type Op =
-  | { t: 'text'; v: string; s?: number; b?: boolean; a?: 'left' | 'center' | 'right'; indent?: number; strike?: boolean }
+  | { t: 'text'; v: string; s?: number; b?: boolean; /** Made smaller if needed, so it stays on one line. */ fit?: boolean; a?: 'left' | 'center' | 'right'; indent?: number; strike?: boolean }
   | { t: 'lr'; l: string; r: string; s?: number; b?: boolean; indent?: number }
-  | { t: 'rule'; kind?: 'dots' | 'line' | 'weave' }
+  | { t: 'rule'; kind?: 'dots' | 'line' | 'hair' | 'weave' }
   | { t: 'gap'; h: number }
   | { t: 'block'; v: string; s?: number }
   | { t: 'logo'; src: string; /** Printed in its place if the picture is missing. */ alt: string }
@@ -57,7 +57,7 @@ export async function draw(ops: Op[], W: number, large = false, sharp = 1): Prom
   for (const o of ops) {
     if (o.t === 'gap') y += Math.round(o.h * (W / 576));
     if (o.t === 'text') {
-      const { s = 1, b = false, a = 'left', indent = 0 } = o, ind = indent * (W / 576);
+      const { b = false, a = 'left', indent = 0 } = o, ind = indent * (W / 576); let { s = 1 } = o; while (o.fit && s > 0.4 && width(o.v, s, b) > W - 2 * M - ind) s -= 0.02;
       for (const l of wrap(o.v, W - 2 * M - ind, s, b)) {
         put(l, a === 'left' ? M + ind : a === 'center' ? W / 2 : W - M, s, b, a);
         if (o.strike) { const w = width(l, s, b), mid = y + lh(s) / 2; todo.push(() => g.fillRect(M + ind, mid - 1, w, 3)); }
@@ -74,7 +74,7 @@ export async function draw(ops: Op[], W: number, large = false, sharp = 1): Prom
         const h = Math.round(W / 36), n = Math.floor(W / (h * 2)), pad = (W - n * h * 2) / 2;
         todo.push(() => { for (let i = 0; i < n; i++) { const x = pad + i * h * 2 + h; g.beginPath(); g.moveTo(x, at); g.lineTo(x + h, at + h); g.lineTo(x, at + h * 2); g.lineTo(x - h, at + h); g.closePath(); if (i % 2) g.fill(); else { g.lineWidth = 2; g.stroke(); g.beginPath(); g.arc(x, at + h, h / 4, 0, 7); g.fill(); } } });
         y += h * 2 + 8;
-      } else { todo.push(() => { if (o.kind === 'line') g.fillRect(M, at, W - 2 * M, 3); else for (let x = M; x < W - M; x += 10) g.fillRect(x, at, 5, 2); }); y += 9; }
+      } else { todo.push(() => { if (o.kind === 'line' || o.kind === 'hair') g.fillRect(M, at, W - 2 * M, o.kind === 'hair' ? 1 : 3); else for (let x = M; x < W - M; x += 10) g.fillRect(x, at, 5, 2); }); y += 9; }
     }
     if (o.t === 'block') { const s = o.s ?? 1.6, rows = wrap(o.v, W - 24, s, true), h = rows.length * lh(s) + 8, at = y; todo.push(() => g.fillRect(0, at, W, h)); y += 4; for (const l of rows) { put(l, W / 2, s, true, 'center', '#fff'); y += lh(s); } y += 8; }
     if (o.t === 'logo') { const i = images.get(o.src); if (i) { const k = Math.min((W * 0.62) / i.naturalWidth, (W * 0.52) / i.naturalHeight), w = Math.round(i.naturalWidth * k), h = Math.round(i.naturalHeight * k), at = y; todo.push(() => { const x = Math.round((W - w) / 2); g.imageSmoothingQuality = 'high'; g.fillStyle = '#fff'; g.fillRect(x, at, w, h); g.fillStyle = '#000'; g.drawImage(i, x, at, w, h); if (sharp === 1) g.putImageData(dots(g.getImageData(x, at, w, h), o.src === LOGO.print), x, at); }); y += h + 12; } else { put(o.alt, W / 2, 1.55, true, 'center'); y += lh(1.55); } }

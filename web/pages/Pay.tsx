@@ -1,4 +1,5 @@
 // Taking the money: how much, how it is paid, and what to give back. Works for a new order and for one already open.
+import { CREDIT } from '../../shared/credit';
 import { type ReactNode, useState } from 'react';
 import { Banknote, Check, CreditCard, Landmark, MessageCircle, Printer, QrCode, Smartphone } from 'lucide-react';
 import { notes, owing, phone, rs, showPhone } from '../../shared/calc';
@@ -89,7 +90,7 @@ export function OpenTill({ close }: { close: () => void }) {
   </Sheet>;
 }
 export const waLink = (to: string, text: string) => `https://wa.me/${to}?text=${encodeURIComponent(text)}`;
-export function billText(o: Order) { const s = now().start!.settings; return s.messages.receipt_text.replaceAll('{name}', o.customer_name || 'friend').replaceAll('{shop}', s.shop.name).replaceAll('{bill}', o.number).replaceAll('{total}', rs(o.total)).replaceAll('{link}', o.token ? `${location.origin}/r/${o.token}` : ''); }
+export function billText(o: Order) { const s = now().start!.settings; return s.messages.receipt_text.replaceAll('{name}', o.customer_name || 'friend').replaceAll('{shop}', s.shop.name).replaceAll('{bill}', o.number).replaceAll('{total}', rs(o.total)).replaceAll('{link}', o.token ? `${location.origin}/r/${o.token}` : '') + `\n\n${CREDIT.by}\n${CREDIT.contact}`; }
 function Done({ order: o, back, close, tel, name, first }: { /** The bill was printed when the sale was finished. */ first: boolean; order: Order; back: number; close: () => void; tel: string; name: string }) {
   const to = phone(tel), offline = !o.token, [printed, setPrinted] = useState(first), k = useStart().settings.kitchen;
   return <Sheet title="Sale complete" onClose={close} foot={<button className="btn main-btn lg grow" autoFocus onClick={close}>Next customer</button>}>

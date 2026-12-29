@@ -1,4 +1,5 @@
 // The customer's own page for one order: what is happening, where the rider is, and sending the bank slip.
+import { Credit } from '../Credit';
 import { useEffect, useRef, useState } from 'react';
 import { Check, Copy, Phone, Upload } from 'lucide-react';
 import { rs } from '../../shared/calc';
@@ -36,7 +37,7 @@ export default function Track() {
     <section className="shop-box col gap6">{t.lines.map((l: any) => <div className="sum" key={l.id}><span>{l.qty} {l.name}{l.portion && `, ${l.portion}`}{(!!l.extras.length || l.note) && <span className="soft small" style={{ display: 'block' }}>{[...l.extras, l.note].filter(Boolean).join(', ')}</span>}</span><span>{rs(l.price * l.qty)}</span></div>)}
       {t.sums?.offers.map((x: any) => <div className="sum off" key={x.id}><span>{x.name}</span><span>-{rs(x.amount)}</span></div>)}{t.sums?.manual > 0 && <div className="sum off"><span>Discount</span><span>-{rs(t.sums.manual)}</span></div>}{t.sums?.charges.map((x: any) => <div className="sum" key={x.id}><span>{x.name}</span><span>{rs(x.amount)}</span></div>)}{deliver && <div className="sum"><span>Delivery</span><span>{t.sums?.delivery ? rs(t.sums.delivery) : 'Free'}</span></div>}<div className="sum total"><span>Total</span><span>{rs(t.total)}</span></div>{t.address && <p className="soft">To {t.address}</p>}</section>
     {t.state === 'new' && <Sure ask={t.slips ? 'You already sent a slip. Cancel anyway? Then call us about the money.' : 'Cancel this order?'} yes="Yes, cancel" run={async () => set(await shopCall(`t/${token}/cancel`, {}))}>Cancel this order</Sure>}
-    <a className="btn" href="/order">{over ? 'Order again' : 'To the menu'}</a><p className="soft small center">Keep this page to follow your order. Anyone with its link can see it, so share it only with people you trust.</p><Toasts /></main>;
+    <a className="btn" href="/order">{over ? 'Order again' : 'To the menu'}</a><p className="soft small center">Keep this page to follow your order. Anyone with its link can see it, so share it only with people you trust.</p><Credit /><Toasts /></main>;
 }
 function Money({ t, token, set }: { t: any; token: string; set: (x: any) => void }) {
   const file = useRef<HTMLInputElement>(null), a = t.account, others = (['cash', 'card', 'bank'] as PayWay[]).filter((w) => t.ways[w] && w !== t.pay), copy = (v: string) => navigator.clipboard?.writeText(v).then(() => toast('Copied'), () => toast('Hold the text to copy it', true));

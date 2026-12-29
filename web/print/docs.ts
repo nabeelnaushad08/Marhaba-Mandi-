@@ -1,4 +1,5 @@
 // What stands on each piece of paper.
+import { CREDIT } from '../../shared/credit';
 import { TYPES, local, owing, pct, rs, showPhone } from '../../shared/calc';
 import { LOGO, type Settings } from '../../shared/settings';
 import type { Order } from '../../shared/types';
@@ -56,6 +57,8 @@ export function receipt(o: Order, s: Pick<Settings, 'shop' | 'receipt'> & { sale
   if (r.qr) { out.push({ t: 'qr', v: r.qr }); if (r.qr_label) out.push({ t: 'text', v: r.qr_label, s: 0.88, a: 'center' }); }
   const foot = [!!o.fixed && 'Corrected bill', more.again && 'Printed again', more.copy && `Copy ${more.copy}`].filter(Boolean).join(', ');
   if (foot) out.push({ t: 'gap', h: 6 }, { t: 'text', v: foot, s: 0.8, a: 'center' });
+  // Always the last thing on a customer's bill.
+  out.push({ t: 'gap', h: 8 }, { t: 'rule', kind: 'hair' }, { t: 'text', v: CREDIT.by, s: 0.68, b: true, a: 'center', fit: true }, { t: 'text', v: CREDIT.contact, s: 0.68, a: 'center', fit: true });
   return out;
 }
 

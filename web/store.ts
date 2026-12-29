@@ -9,11 +9,12 @@ import { Offline, Refused, api, get, post, uid } from './api';
 
 /** A sale made without internet, waiting on this device. */
 export interface Waiting { order: Order; body: any; error: string }
-interface State { start: Start | null; /** Online orders and deliveries. null until they are loaded. */ web: Board | null; door: boolean; online: boolean; live: boolean; outbox: Waiting[]; toasts: { id: number; text: string; bad?: boolean; act?: { label: string; run: () => void } }[]; path: string }
+interface State { start: Start | null; /** Online orders and deliveries. null until they are loaded. */ web: Board | null; door: boolean; online: boolean; live: boolean; outbox: Waiting[]; toasts: { id: number; text: string; bad?: boolean; act?: { label: string; run: () => void } }[]; path: string; /** Problems and calls from the kitchen, kept under the bell. */ notes: Note[] }
+export interface Note { id: number; text: string; bad?: boolean; at: number; seen?: boolean }
 const read = <T,>(k: string, or: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? '') ?? or; } catch { return or; } };
 const write = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full or private: it still works while the page is open */ } };
 
-let state: State = { start: null, web: null, door: false, online: navigator.onLine, live: false, outbox: read('outbox', []), toasts: [], path: location.pathname };
+let state: State = { start: null, web: null, door: false, online: navigator.onLine, live: false, outbox: read('outbox', []), toasts: [], path: location.pathname, notes: [] };
 const hear = new Set<() => void>();
 export const now = () => state;
 export function set(x: Partial<State>) { state = { ...state, ...x }; hear.forEach((f) => f()); }
@@ -23,7 +24,10 @@ export const useStart = () => use((s) => s.start)!;
 export const can = (p: Perm) => !!state.start?.user.perms.includes(p);
 
 let n = 0;
-export function toast(text: string, bad = false, act?: State['toasts'][0]['act']) { const id = ++n; set({ toasts: [...state.toasts.slice(-2), { id, text, bad, act }] }); setTimeout(() => set({ toasts: state.toasts.filter((t) => t.id !== id) }), act ? 12000 : bad ? 7000 : 3500); }
+export function toast(text: string, bad = false, act?: State['toasts'][0]['act'], keep = bad) { const id = ++n; if (keep) set({ notes: [{ id, text, bad, at: Date.now() }, ...state.notes.filter((x) => x.text !== text)].slice(0, 30) }); set({ toasts: [...state.toasts.slice(-2), { id, text, bad, act }] }); setTimeout(() => set({ toasts: state.toasts.filter((t) => t.id !== id) }), act ? 12000 : bad ? 7000 : 3500); }
+export const closeToast = (id: number) => set({ toasts: state.toasts.filter((t) => t.id !== id) });
+export const seenNotes = () => set({ notes: state.notes.map((x) => ({ ...x, seen: true })) });
+export const dropNotes = (id?: number) => set({ notes: id === undefined ? [] : state.notes.filter((x) => x.id !== id) });
 export const oops = (e: unknown) => { if ((e as Error)?.name !== 'AbortError') toast(e instanceof Error ? e.message : String(e), true); };
 
 export function go(path: string) { if (path !== location.pathname + location.search) history.pushState(null, '', path); set({ path: location.pathname }); }
