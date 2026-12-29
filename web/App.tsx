@@ -6,9 +6,10 @@ import type { Order } from '../shared/types';
 import { can, go, listeners, now, oops, refresh, set, signOut, toast, use } from './store';
 import { Credit } from './Credit';
 import { TopBar } from './Notices';
+import { warm } from './print/printers';
 import { place } from './print/docs';
 import { Approval, Sheet, Toasts, sound } from './ui';
-import AskCopies, { NextPaper } from './pages/Copies';
+import AskCopies from './pages/Copies';
 import Door from './pages/Door';
 import Sell from './pages/Sell';
 import Floor from './pages/Floor';
@@ -36,6 +37,7 @@ const HOME = { owner: '/reports', manager: '/sell', cashier: '/sell', waiter: '/
 function App() {
   const s = use((x) => x.start), door = use((x) => x.door), path = use((x) => x.path), [more, showMore] = useState(false), me = useRef(s?.user);
   me.current = s?.user; const wants = useBell();
+  useEffect(() => { if (s) warm(); }, [!!s]);
   useEffect(() => { void refresh().catch((e) => { oops(e); set({ door: true }); }); }, []);
   useEffect(() => {
     // A sound and a line when the kitchen has something for this person, or gets something new.
@@ -59,7 +61,7 @@ function App() {
       {at.page()}</div>
     <nav className="tab-bar" aria-label="Main">{first.map((p) => <button key={p.path} className={p === at ? 'on' : ''} onClick={() => go(p.path)}><p.icon size={22} />{p.name}{!!badge(p.path) && <span className="count">{badge(p.path)}</span>}</button>)}<button onClick={() => showMore(true)} className={rest.includes(at) ? 'on' : ''}><More size={22} />More</button></nav>
     {more && <Sheet title={s.user.name} onClose={() => showMore(false)}><div className="card flush list">{rest.map((p) => <button key={p.path} onClick={() => { go(p.path); showMore(false); }}><p.icon size={22} />{p.name}</button>)}<button onClick={() => { showMore(false); void out(); }}><LogOut size={22} />Sign out</button></div><Credit /></Sheet>}
-    <Approval /><AskCopies /><NextPaper /><Toasts /></div>;
+    <Approval /><AskCopies /><Toasts /></div>;
 }
 
 export default function Main() { return location.pathname.startsWith('/r/') ? <CustomerBill /> : <App />; }

@@ -6,6 +6,7 @@ import { Offline, post } from '../api';
 import { listeners, now, oops, set, toast } from '../store';
 import { type Op, CUT, FEED, KICK, PAPERS, START, draw, raster } from './roll';
 import { receipt, ticket } from './docs';
+import { LOGO } from '../../shared/settings';
 import helper from './helper.ps1.txt?raw';
 
 /** system: the normal print window. windows / wifi: through the small helper program. cable: the helper too, for a USB printer that has no name in Windows. picture: the helper gives a picture to the printer's own Windows driver. usb / serial: straight from the browser. rawbt: the RawBT app on Android. */
@@ -116,33 +117,30 @@ function strips(c: HTMLCanvasElement): string[] {
   }
   return out;
 }
-/** Asks for a tap before the next print window. A phone opens only one for each tap, and a second one would replace the first. */
-let nextTap: ((x: { duty: string; done: () => void }) => void) | null = null;
-export const onNext = (f: typeof nextTap) => { nextTap = f; };
-/** The normal print window, once for each kind of paper, the bill first. It prints this page itself with only the paper showing, because phones print the whole page when a frame inside it is asked to print.
- * The paper stays in the page afterwards: a phone reads it again when another printer is chosen in its window. */
+/** The normal print window, once for everything: the bill, and right under it the kitchen ticket, on one strip of paper with a line to tear along.
+ * One strip, because a phone opens one window for each tap, and loses one of two papers that have different lengths. It prints this page itself with only
+ * the paper showing, because phones print the whole page when a frame inside it is asked to print. The paper stays in the page afterwards: a phone reads
+ * it again when another printer is chosen in its window. */
 async function toWindow(papers: Paper[], paper: string, large: boolean) {
-  const { mm, dots } = PAPERS[paper] ?? PAPERS[80], wide = Math.round((dots / 8) * 10) / 10, groups: Paper[][] = [];
-  for (const x of [...papers.filter((p) => p.duty === 'receipt'), ...papers.filter((p) => p.duty !== 'receipt')]) { const g = groups.at(-1); if (g && g[0].duty === x.duty) g.push(x); else groups.push([x]); }
-  for (const [i, group] of groups.entries()) {
-    const pages = await Promise.all(group.map((p) => draw(p.ops, dots, large, 2))), tall = Math.ceil(Math.max(...pages.map((c) => (c.height / c.width) * wide))) + 6;
-    if (i && isMobile() && nextTap) await new Promise<void>((done) => nextTap!({ duty: group[0].duty, done }));
-    document.getElementById('paper')?.remove(); const box = document.createElement('div'); box.id = 'paper';
-    // A phone's print service has its own paper size, so the bill flows over it. A computer gets a page exactly as long as the bill.
-    box.innerHTML = `<style>@page{${isMobile() ? '' : `size:${mm}mm ${tall}mm;`}margin:0}#paper img{width:${wide}mm}</style>${pages.map((c) => `<div>${strips(c).map((src) => `<img src="${src}" alt="">`).join('')}</div>`).join('')}`;
-    document.body.append(box); await Promise.all([...box.querySelectorAll('img')].map((x) => x.decode().catch(() => {})));
-    window.print();
-  }
+  const { mm, dots } = PAPERS[paper] ?? PAPERS[80], wide = Math.round((dots / 8) * 10) / 10, sorted = [...papers.filter((p) => p.duty === 'receipt'), ...papers.filter((p) => p.duty !== 'receipt')];
+  const pages = await Promise.all(sorted.map((p) => draw(p.ops, dots, large, 2))), tall = Math.ceil(pages.reduce((n, c) => n + (c.height / c.width) * wide, 0)) + 6 + 14 * (pages.length - 1);
+  document.getElementById('paper')?.remove(); const box = document.createElement('div'); box.id = 'paper';
+  // A phone's print service has its own paper size, so the strip flows over it. A computer gets a page exactly as long as the strip.
+  box.innerHTML = `<style>@page{${isMobile() ? '' : `size:${mm}mm ${tall}mm;`}margin:0}#paper img,#paper hr{width:${wide}mm}</style>${pages.map((c) => `<div>${strips(c).map((src) => `<img src="${src}" alt="">`).join('')}</div>`).join('<hr>')}`;
+  document.body.append(box); await Promise.all([...box.querySelectorAll('img')].map((x) => x.decode().catch(() => {})));
+  window.print();
 }
+/** Loads the letters and the logo once at the start, so the first bill does not wait for them. */
+export const warm = () => void draw([{ t: 'logo', src: now().start?.settings.shop.logo || LOGO.print, alt: '' }, { t: 'text', v: '.' }], 576).catch(() => {});
 export async function bytesFor(p: Pick<Printer, 'paper' | 'cut'>, papers: Paper[], large: boolean, kick: boolean): Promise<Uint8Array> {
   const parts: ArrayLike<number>[] = [START, ...(kick ? [KICK] : [])], { dots } = PAPERS[p.paper] ?? PAPERS[80];
-  for (const x of papers) { const c = await draw(x.ops, dots, large); parts.push(raster(c.getContext('2d')!.getImageData(0, 0, c.width, c.height)), FEED, p.cut ? CUT : [10, 10]); }
+  for (const c of await Promise.all(papers.map((x) => draw(x.ops, dots, large)))) { parts.push(raster(c.getContext('2d')!.getImageData(0, 0, c.width, c.height)), FEED, p.cut ? CUT : [10, 10]); }
   const out = new Uint8Array(parts.reduce((n, x) => n + x.length, 0)); let at = 0;
   for (const x of parts) { out.set(x, at); at += x.length; }
   return out;
 }
-let line: Promise<unknown> = Promise.resolve();
-/** Prints on one printer. Jobs wait for each other, so two papers never mix. */
+const lines = new Map<string, Promise<unknown>>();
+/** Prints on one printer. Jobs for the same printer wait for each other, so two papers never mix. Two printers work at the same time. */
 export function printOn(p: Printer, papers: Paper[], kick = false): Promise<void> {
   const large = now().start?.settings.receipt.font === 'large', run = async () => {
     if (p.how === 'system') { if (papers.length) await toWindow(papers, p.paper, large); return; }
@@ -159,7 +157,7 @@ export function printOn(p: Printer, papers: Paper[], kick = false): Promise<void
     if (p.how === 'serial') await toSerial(p, bytes);
     if (p.how === 'rawbt') toRawbt(bytes);
   };
-  const mine = line.then(run); line = mine.catch(() => {}); return mine;
+  const key = p.how + p.target, mine = (lines.get(key) ?? Promise.resolve()).then(run); lines.set(key, mine.catch(() => {})); return mine;
 }
 const WINDOW: Printer = { id: 'window', name: 'Print window', how: 'system', paper: '80', cut: true, drawer: false, duties: ['receipt'], target: '', port: 0 };
 /** Each kind of paper has one printer, so nothing comes out twice. */
@@ -178,10 +176,17 @@ const times = (n: number, make: (copy: string) => Paper) => Array.from({ length:
 /** Sends a bill, or the kitchen tickets, to the device at the counter that has the printer. If none answers, it can still be printed here. */
 async function atCounter(o: Order, what: 'sale' | 'receipt' | 'tickets', n = 1, kick = false) {
   const { ids } = await post(`orders/${o.id}/print`, { here: false, what, n, kick }) as { ids: string[] };
+  watch(o, ids, what, n);
+}
+/** Says so when no printer at the counter takes it. */
+function watch(o: Order, ids: string[], what: 'sale' | 'receipt' | 'tickets', n: number) {
   toast('It prints at the counter');
   setTimeout(() => void post('jobs/left', { ids }).then(({ left }) => { if (left) toast('No printer at the counter answers. Open this system on the counter computer.', true, what === 'tickets' ? undefined : { label: 'Print here', run: () => void post('jobs/end', { ids, ok: true }).then(() => deliver(receiptPapers(o, now().start!.settings, n, what === 'receipt'), false)).catch(oops) }); }, () => {}), 8000);
 }
 const byCounter = (o: Order) => isMobile() && !hasReceipt() && !!o.token && now().online;
+/** For a sale finished on a phone that prints at the counter: the bill goes along with the sale, so the counter gets it and the kitchen ticket in the same moment. */
+export const billAlong = (print: boolean, kick: boolean) => { const k = now().start!.settings.kitchen; return print && isMobile() && !hasReceipt() && now().online && !k.ask_copies ? { n: k.bill_count, kick } : undefined; };
+export const billSent = (o: Order, id: string, n: number) => watch(o, [id], 'sale', n);
 const receiptPapers = (o: Order, s: Settings, n: number, again = false) => times(n, (copy) => ({ duty: 'receipt', ops: receipt(o, s, { copy, again }) }));
 /** The papers for some printing jobs. Dishes of one order that go to the same printer share one ticket, unless the settings say otherwise. */
 function jobPapers(jobs: Job[], s: Settings, n: number, again = false): { papers: Paper[]; jobs: Job[] }[] {
@@ -241,7 +246,7 @@ export async function takeWaiting(): Promise<void> {
   if (!stations.length || !now().start || now().door) return;
   if (taking) { more = true; return; }
   taking = true;
-  try { const jobs: Job[] = await post('jobs/take', { stations }); { const fresh = jobs.filter((j) => !held.has(j.id)); if (fresh.length) await printAll(fresh, null, false, true); } } catch (e) { if (!(e instanceof Offline)) oops(e); } finally { taking = false; if (more) { more = false; void takeWaiting(); } }
+  try { const jobs: Job[] = await post('jobs/take', { stations }); { const fresh = jobs.filter((j) => !held.has(j.id)); if (fresh.length) void printAll(fresh, null, false, true).catch(oops); } } catch (e) { if (!(e instanceof Offline)) oops(e); } finally { taking = false; if (more) { more = false; void takeWaiting(); } }
 }
 listeners.jobs = () => void takeWaiting();
 setInterval(() => { if (now().start?.waiting) void takeWaiting(); }, 30000);

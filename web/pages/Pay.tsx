@@ -6,7 +6,7 @@ import { notes, owing, phone, rs, showPhone } from '../../shared/calc';
 import type { Job, Order } from '../../shared/types';
 import { Offline, Refused, post, uid } from '../api';
 import { type Draft, can, go, now, oops, orderBody, putOrder, reckon, refresh, sellOffline, set, toast, useStart } from '../store';
-import { printAll, printReceipt, printTicketAgain, stationsHere } from '../print/printers';
+import { billAlong, billSent, printAll, printReceipt, printTicketAgain, stationsHere } from '../print/printers';
 import { Act, Money, Pad, Seg, Sheet, Text, withApproval } from '../ui';
 import { Ways } from './Correct';
 
@@ -32,7 +32,7 @@ function Settle({ order: o, close, done }: PayProps & { order: Order }) {
   const back = Math.max(0, -owing(o)), [method, set1] = useState(o.payments.find((p) => p.amount > 0)?.method ?? 'cash'), [paid, setPaid] = useState<{ o: Order; back: number; print: boolean } | null>(null), [till, guard] = useTill();
   if (paid) return <Done first={paid.print} order={paid.o} back={paid.back} close={done} tel={o.customer_phone} name={o.customer_name} />;
   if (till) return till;
-  const end = (print: boolean) => guard(async () => { const r = await post(`orders/${o.id}/pay`, { payments: [], expect: o.total, ...(back ? { give_back: { id: uid(), method } } : {}) }); putOrder(r.order); setPaid({ o: r.order, back, print }); void printAll([], print ? r.order : null, !!back && method === 'cash').catch(oops); });
+  const end = (print: boolean) => guard(async () => { const bill = billAlong(print, !!back && method === 'cash'), r = await post(`orders/${o.id}/pay`, { payments: [], expect: o.total, bill, ...(back ? { give_back: { id: uid(), method } } : {}) }); putOrder(r.order); setPaid({ o: r.order, back, print }); if (r.bill_job) billSent(r.order, r.bill_job, bill!.n); void printAll([], print && !r.bill_job ? r.order : null, !!back && method === 'cash').catch(oops); });
   return <Sheet title={`Finish bill ${o.number}`} onClose={close} foot={<Finish end={end} about={back ? `, give back ${rs(back)}` : ''} />}>
     <div className="col gap6">{o.was !== null && <div className="sum"><span>Total before</span><span>{rs(o.was)}</span></div>}<div className="sum"><span>Total now</span><b>{rs(o.total)}</b></div><div className="sum"><span>Already paid</span><span>{rs(o.paid - o.refunded)}</span></div></div>
     <div className="due"><span>{back ? 'Give back to the customer' : 'Nothing left to pay'}</span><b>{rs(back)}</b></div>
@@ -52,10 +52,10 @@ function Take({ draft, order, close, done }: PayProps) {
     if (!enough) { setParts([...parts, mine]); setRef(''); setGiven(0); setTyped(false); return; }
     const payments = [...parts, mine].filter((p) => p.amount || due === 0), who = tel.trim() ? { phone: tel, name, ...(ok ? { offers_ok: true } : {}) } : null, cash = payments.some((p) => p.method === 'cash');
     if (tel.trim() && !phone(tel)) throw new Error('That phone number is not complete');
-    let r: { order: Order; jobs?: Job[] } | null;
+    let r: { order: Order; jobs?: Job[]; bill_job?: string } | null; const bill = billAlong(print, cash);
     try {
-      if (order) r = await post(`orders/${order.id}/pay`, { payments, expect: order.total, ...(who ? { customer: who } : {}) });
-      else r = await withApproval('discount', (approval) => post('orders', { ...orderBody(draft!, { expect: due, pay: payments, prints: stationsHere(), approval }), ...(who ? { customer: { ...who, address: draft!.address } } : {}) }));
+      if (order) r = await post(`orders/${order.id}/pay`, { payments, expect: order.total, bill, ...(who ? { customer: who } : {}) });
+      else r = await withApproval('discount', (approval) => post('orders', { ...orderBody(draft!, { expect: due, pay: payments, bill, prints: stationsHere(), approval }), ...(who ? { customer: { ...who, address: draft!.address } } : {}) }));
     } catch (e) {
       if (e instanceof Refused && e.code === 'till') { setNeedTill(true); return; }
       if (e instanceof Refused && ['total', 'menu', 'left', 'changed', 'closed'].includes(e.code)) { void refresh(); close(); }
@@ -65,7 +65,7 @@ function Take({ draft, order, close, done }: PayProps) {
     }
     if (!r) return;
     if (!r.jobs || r.jobs.every((j) => j.id)) putOrder(r.order);
-    setBack(payments.reduce((n, p) => n + Math.max(0, p.given - p.amount), 0)); setPrinted(print); setPaid(r.order); void printAll(r.jobs ?? [], print ? r.order : null, cash).catch(oops);
+    setBack(payments.reduce((n, p) => n + Math.max(0, p.given - p.amount), 0)); setPrinted(print); setPaid(r.order); if (r.bill_job) billSent(r.order, r.bill_job, bill!.n); void printAll(r.jobs ?? [], print && !r.bill_job ? r.order : null, cash).catch(oops);
   };
   if (needTill) return <OpenTill close={() => setNeedTill(false)} />;
   return <Sheet wide title={order ? `Pay order ${order.no}` : 'Take payment'} onClose={close} foot={enough && (method !== 'cash' || given > 0 || left <= 0) ? <Finish end={finish} /> : <Act className="go lg grow" disabled={now1 <= 0} run={() => finish(false)}>{method === 'cash' && !now1 ? 'Enter the cash you got' : `Take ${rs(now1)}, then ${rs(left - now1)} more`}</Act>}>

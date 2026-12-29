@@ -109,7 +109,7 @@ export const code = () => [...crypto.getRandomValues(new Uint8Array(5))].map((x)
 /** An order the customer made on the website, once the restaurant accepts it. Its price is the one the customer agreed to. */
 export interface Agreed { at: number; total: number; more: D1PreparedStatement[] }
 export const create = (c: Ctx) => make(c, c.body);
-export async function make(c: Ctx, b: Record<string, any>, web?: Agreed): Promise<{ order: Order; jobs: Job[] }> {
+export async function make(c: Ctx, b: Record<string, any>, web?: Agreed): Promise<{ order: Order; jobs: Job[]; bill_job?: string }> {
   const oid = id(b.id), again = await one(c.env, 'SELECT id FROM orders WHERE id = ?', oid);
   // The same order sent twice (a slow connection, a second press) is one order.
   if (again) return { order: await get(c.env, oid), jobs: [] };
@@ -134,13 +134,19 @@ export async function make(c: Ctx, b: Record<string, any>, web?: Agreed): Promis
   if (web) rest.push(stmt(c.env, 'UPDATE orders SET web = 1 WHERE id = ?', oid), ...web.more);
   else if (type === 'deliver') rest.push(phoneTrip(c, oid, at, b.trip));
   if (b.pay) rest.push(...(await payment(c, s, { id: oid, total: t.total, paid: 0, number: '' }, b.pay, at, !!offline)));
+  const bill = b.pay && !offline ? along(c, oid, b.bill) : null; if (bill) rest.push(bill.job);
   const marks = vals.map(() => '?').join(',');
   if (no) await save(c.env, [...list, stmt(c.env, `INSERT INTO orders (no, number, ${cols}) VALUES (?,?,${marks})`, no, offlineNumber(s.sales.prefix, day, no), ...vals), ...rest]);
   else await saveNumbered(c.env, s, day, (n) => [...list, stmt(c.env, `INSERT INTO orders (no, number, ${cols}) SELECT ${n.columns}, ${marks} ${n.from}`, ...n.values, ...vals, n.key), ...rest]);
   const o = await shown(c, oid);
   if (m.items.some((i) => i.left !== null && wanted.some((w) => w.item_id === i.id))) tell(c, { t: 'start' });
   after(c, s, o);
-  return { order: o, jobs: await jobs(c.env, sent.jobs) };
+  return { order: o, jobs: await jobs(c.env, sent.jobs), ...(bill ? { bill_job: bill.id } : {}) };
+}
+/** The bill of a sale finished on a phone, printed at the counter in the same moment as its kitchen ticket. */
+function along(c: Ctx, oid: string, v: any): { id: string; job: D1PreparedStatement } | null {
+  if (!v) return null;
+  const jid = crypto.randomUUID(); return { id: jid, job: job(c.env, jid, 'sale', 'receipt', oid, '', { n: optInt(v.n, 'Copies', 1, 9) ?? 1, kick: !!v.kick }, false) };
 }
 
 export async function add(c: Ctx) {
@@ -234,10 +240,11 @@ export async function pay(c: Ctx) {
   const list = [stmt(c.env, 'UPDATE orders SET rev = rev WHERE id = ? AND rev = ?', o.id, o.rev), mustHaveChanged(c.env), ...(due < 0 ? [...(await handBack(c, s, o, -due, c.body.give_back, 'The bill was corrected')), stmt(c.env, `UPDATE orders SET refunded = refunded + ?, status = 'paid', closed_at = coalesce(closed_at, ?), closed_by = ?, rev = rev + 1 WHERE id = ?`, -due, Date.now(), c.user.name, o.id)] : await payment(c, s, { ...o, paid: o.total - due }, rows))];
   if (o.fixed) list.push(audit(c, 'Finished correcting a bill', `${o.number}: ${o.was === null || o.was === o.total ? rs(o.total) : `${rs(o.was)} before, ${rs(o.total)} now`}${due < 0 ? `, gave back ${rs(-due)}` : ''}`, o.id));
   if (who?.id) list.push(...who.list, stmt(c.env, 'UPDATE orders SET customer_id = ?, customer_name = ?, customer_phone = ? WHERE id = ?', who.id, who.name, who.phone, o.id));
+  const bill = along(c, o.id, c.body.bill); if (bill) list.push(bill.job);
   await save(c.env, list);
   const now = await shown(c, o.id);
   after(c, s, now);
-  return { order: now };
+  return { order: now, ...(bill ? { bill_job: bill.id } : {}) };
 }
 /** Things that follow by themselves once a bill is paid. */
 export function after(c: Ctx, s: Settings, o: Order) {
@@ -397,7 +404,7 @@ export async function leftJobs(c: Ctx) {
 
 async function jobs(env: AppEnv, ids: string[]): Promise<Job[]> {
   if (!ids.length) return [];
-  const rows = await all(env, `SELECT * FROM print_jobs WHERE id IN (SELECT value FROM json_each(?)) ORDER BY at`, JSON.stringify(ids)), orders = await load(env, 'id IN (SELECT order_id FROM print_jobs WHERE id IN (SELECT value FROM json_each(?1)))', JSON.stringify(ids));
+  const rows = await all(env, `SELECT * FROM print_jobs WHERE id IN (SELECT value FROM json_each(?)) ORDER BY at, station <> 'receipt'`, JSON.stringify(ids)), orders = await load(env, 'id IN (SELECT order_id FROM print_jobs WHERE id IN (SELECT value FROM json_each(?1)))', JSON.stringify(ids));
   return rows.map((r) => ({ id: r.id, kind: r.kind, station: r.station, at: r.at, ticket_id: r.ticket_id, order: orders.find((o) => o.id === r.order_id)!, ...JSON.parse(r.extra) }));
 }
 /** A device that has printers takes what is waiting. One that took something and went silent for two minutes loses it again. */
