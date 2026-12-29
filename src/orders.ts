@@ -21,9 +21,11 @@ export async function load(env: AppEnv, where: string, ...b: unknown[]): Promise
 export const get = async (env: AppEnv, oid: string) => { const o = (await load(env, 'id = ?1', oid))[0]; if (!o) throw new HttpError(404, 'That order no longer exists'); return o; };
 /** What the counter and the kitchen are busy with: unpaid orders, and paid ones still being cooked. */
 export const active = (env: AppEnv) => load(env, `status = 'open' OR id IN (SELECT order_id FROM tickets WHERE state <> 'served' AND at > ${Date.now() - 12 * 36e5})`);
-export const waiting = async (env: AppEnv) => (await one<{ n: number }>(env, 'SELECT count(*) n FROM print_jobs WHERE done = 0 AND at > ?', Date.now() - LATE))!.n;
+export const waiting = async (env: AppEnv) => (await one<{ n: number }>(env, 'SELECT count(*) n FROM print_jobs WHERE done = 0 AND at > ? AND (station <> \'receipt\' OR at > ?)', Date.now() - LATE, Date.now() - LATE_BILL))!.n;
 /** Older papers no longer come out by themselves: nobody wants the tickets of an hour ago when a printer comes back. */
 const LATE = 30 * 60e3;
+/** A bill is only wanted while the customer stands there. */
+const LATE_BILL = 3 * 60e3;
 
 export async function shown(c: Ctx, oid: string): Promise<Order> {
   const [o, w] = await Promise.all([get(c.env, oid), waiting(c.env)]);
@@ -382,6 +384,8 @@ export async function printBill(c: Ctx) {
   if (kind === 'receipt') list.push(audit(c, 'Printed a receipt again', o.number, o.id));
   if (tickets) for (const t of o.tickets) add('ticket', t.station, t.id, { again: true, n: 1 });
   else if (!b.here) add(kind, 'receipt', '', { n: optInt(b.n, 'Copies', 1, 9) ?? 1, kick: kind === 'sale' && !!b.kick });
+  // Asking again replaces a bill that no printer has taken yet, so it does not come out twice later.
+  if (!tickets) list.unshift(stmt(c.env, "UPDATE print_jobs SET done = 1 WHERE order_id = ? AND station = 'receipt' AND done = 0 AND taken_at IS NULL", o.id));
   if (list.length) await save(c.env, list);
   if (ids.length) tell(c, { t: 'jobs' });
   return { order: await shown(c, o.id), ids };
@@ -398,7 +402,7 @@ async function jobs(env: AppEnv, ids: string[]): Promise<Job[]> {
 }
 /** A device that has printers takes what is waiting. One that took something and went silent for two minutes loses it again. */
 export async function takeJobs(c: Ctx) {
-  const now = Date.now(), ids = await all(c.env, `UPDATE print_jobs SET taken_at = ?1 WHERE done = 0 AND at > ?2 AND (taken_at IS NULL OR taken_at < ?3) AND station IN (SELECT value FROM json_each(?4)) RETURNING id`, now, now - LATE, now - 120e3, JSON.stringify(strs(c.body.stations, 'Printers', 12, 64)));
+  const now = Date.now(), ids = await all(c.env, `UPDATE print_jobs SET taken_at = ?1 WHERE done = 0 AND at > ?2 AND (station <> 'receipt' OR at > ?5) AND (taken_at IS NULL OR taken_at < ?3) AND station IN (SELECT value FROM json_each(?4)) RETURNING id`, now, now - LATE, now - 120e3, JSON.stringify(strs(c.body.stations, 'Printers', 12, 64)), now - LATE_BILL);
   return jobs(c.env, ids.map((x) => x.id));
 }
 export async function endJobs(c: Ctx) {

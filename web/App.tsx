@@ -7,7 +7,7 @@ import { can, go, listeners, now, oops, refresh, set, signOut, toast, use } from
 import { stationsHere } from './print/printers';
 import { place } from './print/docs';
 import { Approval, Sheet, Toasts, sound } from './ui';
-import AskCopies from './pages/Copies';
+import AskCopies, { NextPaper } from './pages/Copies';
 import Door from './pages/Door';
 import Sell from './pages/Sell';
 import Floor from './pages/Floor';
@@ -62,7 +62,7 @@ function App() {
       {at.page()}</div>
     <nav className="tab-bar" aria-label="Main">{first.map((p) => <button key={p.path} className={p === at ? 'on' : ''} onClick={() => go(p.path)}><p.icon size={22} />{p.name}{!!badge(p.path) && <span className="count">{badge(p.path)}</span>}</button>)}<button onClick={() => showMore(true)} className={rest.includes(at) ? 'on' : ''}><More size={22} />More</button></nav>
     {more && <Sheet title={s.user.name} onClose={() => showMore(false)}><div className="card flush list">{rest.map((p) => <button key={p.path} onClick={() => { go(p.path); showMore(false); }}><p.icon size={22} />{p.name}</button>)}<button onClick={() => { showMore(false); void out(); }}><LogOut size={22} />Sign out</button></div></Sheet>}
-    <Approval /><AskCopies /><Toasts /></div>;
+    <Approval /><AskCopies /><NextPaper /><Toasts /></div>;
 }
 
 export default function Main() { return location.pathname.startsWith('/r/') ? <CustomerBill /> : <App />; }

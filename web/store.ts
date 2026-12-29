@@ -56,7 +56,7 @@ function connect() {
   const w = (ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/live`));
   let beat = 0;
   const pulse = setInterval(() => { if (w.readyState !== 1) return; if (beat && Date.now() - beat > 70000) return w.close(); w.send('ping'); }, 25000);
-  w.onopen = () => { beat = Date.now(); set({ live: true, online: true }); if (again) void refresh(); again = 0; listeners.jobs(); };
+  w.onopen = () => { beat = Date.now(); set({ live: true, online: true }); if (again) void refresh(); again = 0; listeners.jobs(); void newer(); };
   w.onmessage = (m) => {
     beat = Date.now(); if (m.data === 'pong') return;
     const d = JSON.parse(m.data);
@@ -139,3 +139,15 @@ export async function flush() {
     if (!state.outbox.length) toast('All sales made without internet are now saved');
   } finally { flushing = false; }
 }
+
+// ---- a new version of the system ----
+// A counter left open for days would go on with the old program, and not know the papers that newer phones send it.
+let stale = false;
+async function newer() {
+  const mine = document.querySelector<HTMLScriptElement>('script[type=module][src*="/assets/"]')?.getAttribute('src'); if (!mine || stale) return;
+  try { const r = await fetch('/', { cache: 'no-store' }), t = r.ok ? await r.text() : ''; stale = t.includes('/assets/') && !t.includes(mine); } catch { /* no internet: later */ }
+}
+/** Starts again by itself when nobody is in the middle of something. The order on the screen is kept. */
+const calm = () => state.online && !document.querySelector('.sheet') && !/^\/(settings|menu)/.test(state.path) && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
+setInterval(() => void newer(), 5 * 60e3);
+setInterval(() => { if (!stale || !calm() || Date.now() - Number(sessionStorage.getItem('renewed') ?? 0) < 10 * 60e3) return; sessionStorage.setItem('renewed', String(Date.now())); location.reload(); }, 5000);
