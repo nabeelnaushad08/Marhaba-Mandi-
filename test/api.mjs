@@ -311,4 +311,4 @@ await test('someone switched off is out at once, and guessing is stopped', async
   for (let i = 0; i < 10; i++) await cook.no(401, 'POST', 'pin', { user_id: ids.cashier, key: key('g' + i) }); await cook.no(429, 'POST', 'pin', { user_id: ids.cashier, key: key(ids.cashier + '1357') });
   await owner.ok('POST', 'logout'); await owner.no(401, 'GET', 'start');
 });
-P.stop(); console.log(`${n} API tests passed`);
+P.stop(); console.log(`${n} API tests passed`); process.exit();

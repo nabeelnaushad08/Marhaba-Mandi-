@@ -404,7 +404,7 @@ export async function leftJobs(c: Ctx) {
 
 async function jobs(env: AppEnv, ids: string[]): Promise<Job[]> {
   if (!ids.length) return [];
-  const rows = await all(env, `SELECT * FROM print_jobs WHERE id IN (SELECT value FROM json_each(?)) ORDER BY at, station <> 'receipt'`, JSON.stringify(ids)), orders = await load(env, 'id IN (SELECT order_id FROM print_jobs WHERE id IN (SELECT value FROM json_each(?1)))', JSON.stringify(ids));
+  const rows = await all(env, `SELECT * FROM print_jobs WHERE id IN (SELECT value FROM json_each(?)) ORDER BY min(at) OVER (PARTITION BY order_id), order_id, station <> 'receipt', at`, JSON.stringify(ids)), orders = await load(env, 'id IN (SELECT order_id FROM print_jobs WHERE id IN (SELECT value FROM json_each(?1)))', JSON.stringify(ids));
   return rows.map((r) => ({ id: r.id, kind: r.kind, station: r.station, at: r.at, ticket_id: r.ticket_id, order: orders.find((o) => o.id === r.order_id)!, ...JSON.parse(r.extra) }));
 }
 /** A device that has printers takes what is waiting. One that took something and went silent for two minutes loses it again. */
