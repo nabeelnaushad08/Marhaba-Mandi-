@@ -39,7 +39,8 @@ public class Main extends Activity {
     s.setUserAgentString(s.getUserAgentString() + " MarhabaApp/" + VERSION);
     web.addJavascriptInterface(new Bridge(), "MarhabaApp"); web.setWebViewClient(new Pages()); web.setWebChromeClient(new Asks());
     web.setDownloadListener(new DownloadListener() { @Override public void onDownloadStart(String url, String agent, String how, String type, long size) { download(url, how, type); } });
-    if (b == null || web.restoreState(b) == null) web.loadUrl(origin + "/");
+    if (tooOld()) say("This tablet needs one update", "Open the Play Store and update Android System WebView (or Chrome). Then open this app again.", "https://play.google.com/store/apps/details?id=com.google.android.webview", "Open the Play Store");
+    else if (b == null || web.restoreState(b) == null) web.loadUrl(origin + "/");
     WebView.setWebContentsDebuggingEnabled(getResources().getBoolean(R.bool.plain)); // only in builds for testing
     listen(); Station.go(this);
   }
@@ -47,6 +48,9 @@ public class Main extends Activity {
   @Override protected void onPause() { super.onPause(); CookieManager.getInstance().flush(); }
   @Override protected void onDestroy() { NsdManager m = (NsdManager) getSystemService(NSD_SERVICE); for (NsdManager.DiscoveryListener l : ears) try { m.stopServiceDiscovery(l); } catch (RuntimeException e) { /* it never began */ } hands.shutdown(); web.destroy(); super.onDestroy(); }
   @Override public void onBackPressed() { if (web.canGoBack()) web.goBack(); else moveTaskToBack(true); }
+  /** Android's own page viewer is updated through the Play Store. A very old one cannot show the system. */
+  private static boolean tooOld() { try { return Integer.parseInt(WebView.getCurrentWebViewPackage().versionName.split("\\.")[0]) < 111; } catch (RuntimeException e) { return false; } }
+  private void say(String head, String text, String to, String button) { at = ""; web.loadDataWithBaseURL(null, "<meta name=viewport content='width=device-width'><body style='font:20px sans-serif;background:#6B0F26;color:#fff;display:grid;place-content:center;gap:20px;height:90vh;text-align:center;padding:0 24px'><b>" + head + "</b><span>" + text + "</span><a href='" + to + "' style='background:#fff;color:#6B0F26;padding:16px;border-radius:12px;text-decoration:none'>" + button + "</a>", "text/html", "utf-8", null); }
   private boolean ours(String url) { return url != null && (url.equals(origin) || url.startsWith(origin + "/")); }
   private void outside(Uri u) { String k = String.valueOf(u.getScheme()); if (!Arrays.asList("https", "http", "tel", "mailto", "sms", "geo", "whatsapp").contains(k)) return; try { startActivity(new Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (ActivityNotFoundException e) { Toast.makeText(this, "No app on this device opens this", Toast.LENGTH_LONG).show(); } }
 
@@ -54,8 +58,7 @@ public class Main extends Activity {
     @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { String u = r.getUrl().toString(); if (ours(u) && !u.endsWith(".apk")) return false; if (r.isForMainFrame()) outside(r.getUrl()); return true; }
     @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap i) { at = url; }
     @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-      if (!r.isForMainFrame()) return; at = "";
-      v.loadDataWithBaseURL(null, "<meta name=viewport content='width=device-width'><body style='font:20px sans-serif;background:#6B0F26;color:#fff;display:grid;place-content:center;gap:20px;height:90vh;text-align:center'><b>No internet</b><span>The first time, this device needs the internet. Check the Wi-Fi.</span><a href='" + origin + "/' style='background:#fff;color:#6B0F26;padding:16px;border-radius:12px;text-decoration:none'>Try again</a>", "text/html", "utf-8", null);
+      if (r.isForMainFrame()) say("No internet", "The first time, this device needs the internet. Check the Wi-Fi.", origin + "/", "Try again");
     }
     @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }
   }
