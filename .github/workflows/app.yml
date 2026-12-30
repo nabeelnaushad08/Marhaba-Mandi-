@@ -1,0 +1,41 @@
+# Tries the real Android app on a simulated tablet, against a throwaway copy of the system. It never touches the live one.
+name: App
+on:
+  workflow_dispatch:
+  push:
+    branches: [app-test]
+permissions:
+  contents: read
+jobs:
+  device:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 34]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - run: npm ci && npx vite build
+      - name: Build the app for testing
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules && sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+          export PATH="$ANDROID_HOME/build-tools/34.0.0:$PATH" ANDROID_JAR="$ANDROID_HOME/platforms/android-34/android.jar" KEY_PASS=only-for-tests
+          keytool -genkeypair -keystore test.p12 -storetype PKCS12 -storepass "$KEY_PASS" -alias a -keyalg RSA -keysize 2048 -validity 30 -dname CN=Test
+          android/build.sh http://localhost:8787 "$PWD/test.apk" test.p12
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_c
+          disable-animations: true
+          script: adb install test.apk && TEST_PORT=8787 node test/run.mjs device
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "device-${{ matrix.api }}", path: .wrangler/device }

@@ -22,7 +22,7 @@ export interface Job { id: string; kind: JobKind; station: string; at: number; o
 export interface Shift { id: string; opened_at: number; opened_by: string; float: number; closed_at: number | null; closed_by: string; counted: number | null; expected: number | null; note: string }
 export interface Customer { id: string; name: string; phone: string; address: string; note: string; birthday: string; offers_ok: number; visits: number; spent: number; last_at: number | null; groups: string[] }
 export interface CustomerGroup { id: string; name: string }
-export interface StationPrinter { id: string; name: string; how: 'windows' | 'cable' | 'wifi' | 'picture'; paper: string; cut: boolean; drawer: boolean; duties: string[] }
+export interface StationPrinter { id: string; name: string; how: 'windows' | 'cable' | 'wifi' | 'picture' | 'bluetooth'; /** Its own address on the restaurant's Wi-Fi. The app prints there by itself, with no other device. */ direct?: { host: string; port: number }; paper: string; cut: boolean; drawer: boolean; duties: string[] }
 export interface Station { id: string; name: string; printers: StationPrinter[] }
 export interface Reservation { id: string; name: string; phone: string; at: number; guests: number; table_id: string | null; note: string; status: 'booked' | 'arrived' | 'cancelled' }
 export interface Staff { id: string; name: string; username: string; role: Role; own: Record<string, number>; active: number; phone: string; has_pin: number; has_password: number }

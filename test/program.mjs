@@ -1,5 +1,6 @@
 // The real printing program against the real server, with pretend network printers and no browser anywhere.
 // node test/run.mjs program    (needs PowerShell: powershell.exe on Windows, or PWSH=path elsewhere)
+// With APP_CLASSES (compiled android/src + android/test and android.jar) it tests the printing part of the Android app instead.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -17,7 +18,7 @@ await ok('POST', 'setup', { code: 'TEST-CODE', name: 'Owner', username: 'owner',
 const key = await ok('POST', 'stations', { name: 'Counter computer' }), P1 = uid(), P2 = uid(), printer = (id, port, duties) => ({ id, name: 'P' + port, how: 'wifi', paper: '80', cut: true, drawer: false, duties, target: '127.0.0.1', port });
 await ok('PUT', 'stations/' + key.id, { printers: [printer(P1, A, ['receipt']), printer(P2, B, ['kitchen'])] });
 const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'marhaba-')), 'program.ps1'); fs.writeFileSync(file, '\ufeff' + fs.readFileSync('web/print/helper.ps1.txt', 'utf8').replace('__ORIGIN__', url).replace('__STATION__', key.id).replace('__TOKEN__', key.token).replace('$port = 9123', `$port = ${A + 10}`));
-let said = ''; const start = () => { const p = spawn(process.env.PWSH ?? 'powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file], { env: { ...process.env, DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1', NO_PROXY: 'localhost,127.0.0.1' } }); p.stdout.on('data', (d) => (said += d)); p.stderr.on('data', (d) => (said += d)); return p; };
+let said = ''; const start = () => { const p = process.env.APP_CLASSES ? spawn('java', ['-cp', process.env.APP_CLASSES, 'com.zenthoz.marhaba.Try', url, key.token], { env: { ...process.env, JAVA_TOOL_OPTIONS: '' } }) : spawn(process.env.PWSH ?? 'powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file], { env: { ...process.env, DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: '1', NO_PROXY: 'localhost,127.0.0.1' } }); p.stdout.on('data', (d) => (said += d)); p.stderr.on('data', (d) => (said += d)); return p; };
 const send = (printer, text, more = {}) => ok('POST', 'prints', { id: uid(), station: key.id, printer, data: Buffer.from(text).toString('base64'), ...more }), on = async () => (await ok('GET', 'stations')).find((s) => s.id === key.id).on, got = (t) => papers.filter((p) => p.text === t).length;
 let run = start(), good = 0; const test = async (name, f) => { try { await f(); good++; } catch (e) { process.exitCode = 1; console.log('FAILED', name, e.message, '\n', said.slice(-1500)); } };
 await test('it connects by itself', () => until(on, 40000, 'connection'));

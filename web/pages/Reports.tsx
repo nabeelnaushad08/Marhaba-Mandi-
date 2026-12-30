@@ -1,4 +1,5 @@
 // The owner's figures and the money spent.
+import { saveFile } from '../print/printers';
 import { useEffect, useState } from 'react';
 import { Download, Plus, Trash2 } from 'lucide-react';
 import { TYPES, type OrderType, addDays, dayOf, rs } from '../../shared/calc';
@@ -57,7 +58,7 @@ function download(r: any) {
   // A name that starts like a formula must stay text in Excel.
   const cell = (v: unknown) => { const t = String(v ?? ''); return `"${(/^[=+@\t]|^-(?!\d)/.test(t) ? "'" + t : t).replaceAll('"', '""')}"`; };
   const rows: unknown[][] = [['Day', 'Bills', 'Sales', 'Discounts', 'Service charge', 'Tax', 'Given back', 'Guests'], ...r.days.map((d: any) => [d.day, d.bills, m(d.sales), m(d.discounts), m(d.service), m(d.tax), m(d.refunded), d.guests]), [], ['Dish', 'Portion', 'Sold', 'Sales'], ...r.items.map((i: any) => [i.name, i.portion, i.qty, m(i.sales)]), [], ['Paid with', 'Amount'], ...r.methods.map((x: any) => [name(x.method), m(x.amount)]), [], ['Spent on', 'Amount'], ...r.expenses.map((x: any) => [x.kind, m(x.amount)])];
-  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((x) => x.map(cell).join(',')).join('\r\n')], { type: 'text/csv' })); a.download = `Marhaba sales ${r.from} to ${r.to}.csv`; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  void saveFile(`Marhaba sales ${r.from} to ${r.to}.csv`, 'text/csv', '\ufeff' + rows.map((x) => x.map(cell).join(',')).join('\r\n')).catch(oops);
 }
 const KINDS = ['Meat and chicken', 'Rice and dry food', 'Vegetables', 'Drinks', 'Gas and charcoal', 'Packing', 'Salary', 'Rent', 'Electricity and water', 'Repairs', 'Other'];
 export function Expenses({ from, to, tick, add, changed }: { from: string; to: string; tick: number; add: () => void; changed: () => void }) {

@@ -6,3 +6,5 @@ dist/
 !.env.example
 worker-configuration.d.ts
 *.log
+*.p12
+test.apk

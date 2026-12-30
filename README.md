@@ -94,6 +94,15 @@ Bill numbers follow `sales.numbers` in the settings (`src/numbers.ts`). `day_num
 
 On a takeaway order, tap who brings it. The name goes on the bill and the kitchen ticket, and the charge is added to the same bill. The names and usual charges are in Settings, Payments and charges. "Our rider" is for the restaurant's own riders, with address and tracking.
 
+## The Marhaba app for Android
+
+The app is this same system in its own window, and it prints by itself: over Wi-Fi, by USB cable or by Bluetooth. No computer is needed. Get it on an Android device in Settings, Printing, or at `/marhaba.apk`.
+
+- The first printer saved in the app makes that device the printing place for every other phone, iPhones included. It goes on in the background and starts again after a restart. Android shows a small notice while it runs.
+- A Wi-Fi printer is saved once. Every other device with the app then prints on it directly, also when all other devices are off or the internet is gone.
+- Source: `android/`. Build: `android/build.sh <address> <out.apk> <keystore>`. Updates must be signed with the same key, which is not in this repository. Raise `VERSION` in `Main.java` and `APP` in `web/print/printers.ts` together.
+- Tests: `node test/run.mjs program` with `APP_CLASSES`, and `.github/workflows/app.yml`, which runs the real app on a simulated tablet when the branch `app-test` is pushed.
+
 ## Printing from phones
 
 Phones and tablets need no printer setup. Their bills and kitchen tickets go to the printing program on the counter computer (Settings, Printing, Install printing). No browser has to be open there, but the computer must be on, with someone signed in to Windows. Without the program they print only while the system is open on that computer. Papers older than 30 minutes no longer come out by themselves.

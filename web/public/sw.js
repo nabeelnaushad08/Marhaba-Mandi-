@@ -4,7 +4,7 @@ self.addEventListener('install', (e) => { self.skipWaiting(); e.waitUntil(caches
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== SHELL && x !== PICS).map((x) => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {
   const u = new URL(e.request.url);
-  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/') || u.pathname.startsWith('/hook/') || u.pathname.startsWith('/r/') || u.pathname.startsWith('/shop/') || /^\/(order|t)(\/|$)/.test(u.pathname)) return;
+  if (e.request.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/') || u.pathname.startsWith('/hook/') || u.pathname.startsWith('/r/') || u.pathname.startsWith('/shop/') || u.pathname.endsWith('.apk') || /^\/(order|t)(\/|$)/.test(u.pathname)) return;
   if (e.request.mode === 'navigate') {
     // The newest page first. The last good one when there is no internet, or when it takes too long.
     e.respondWith((async () => {

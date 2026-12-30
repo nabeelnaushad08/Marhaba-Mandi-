@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Marhaba Mandi</string>
+  <color name="maroon">#6B0F26</color>
+  <style name="App" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:windowBackground">@color/maroon</item>
+    <item name="android:statusBarColor">@color/maroon</item>
+    <item name="android:navigationBarColor">@color/maroon</item>
+    <item name="android:colorAccent">@color/maroon</item>
+  </style>
+</resources>

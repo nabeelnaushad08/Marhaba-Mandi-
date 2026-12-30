@@ -3,15 +3,15 @@
 import { type AppEnv, type Ctx, HttpError, all, arr, audit, can, floor, id, int, one, oneOf, random, save, sha256, stmt, str, strs, tell } from './lib';
 import type { Station, StationPrinter } from '../shared/types';
 
-const HOWS = ['windows', 'cable', 'wifi', 'picture'] as const, PAPERS = ['80', '76', '58', '44'] as const;
+const HOWS = ['windows', 'cable', 'wifi', 'picture', 'bluetooth'] as const, PAPERS = ['80', '76', '58', '44'] as const;
 interface Row { id: string; name: string; printers: string; added_by: string; added_at: number }
 type Kept = StationPrinter & { target: string; port: number; spare: string };
 const mayManage = (c: Ctx) => { if (!can(c, 'settings') && !can(c, 'pay')) throw new HttpError(403, 'You are not allowed to do this. Ask the owner if you need it.'); };
-/** For every screen: which printers there are and what they print. Where they are connected stays with the station. */
+/** For every screen: which printers there are and what they print. How they are connected stays with the station, except an address on the Wi-Fi, which the app on any phone can use directly. */
 export async function stations(env: AppEnv): Promise<Station[]> {
   const rows = await all<Row>(env, `SELECT * FROM print_stations WHERE printers != '[]' ORDER BY added_at DESC`), on = rows.length > 1 ? await floor(env).awake(rows.map((r) => r.id)) : [];
   // With more than one computer, the ones that are on come first, because the first that fits is used.
-  return rows.sort((a, b) => Number(on.includes(b.id)) - Number(on.includes(a.id))).map((s) => ({ id: s.id, name: s.name, printers: (JSON.parse(s.printers) as Kept[]).map(({ target, port, spare, ...p }) => p) }));
+  return rows.sort((a, b) => Number(on.includes(b.id)) - Number(on.includes(a.id))).map((s) => ({ id: s.id, name: s.name, printers: (JSON.parse(s.printers) as Kept[]).map(({ target, port, spare, ...p }) => ({ ...p, direct: p.how === 'wifi' ? { host: target, port: port || 9100 } : spare && p.how !== 'picture' ? { host: spare, port: 9100 } : undefined })) }));
 }
 export async function list(c: Ctx) {
   const rows = await all<Row>(c.env, 'SELECT * FROM print_stations ORDER BY added_at'), on = rows.length ? await floor(c.env).awake(rows.map((r) => r.id)) : [];
