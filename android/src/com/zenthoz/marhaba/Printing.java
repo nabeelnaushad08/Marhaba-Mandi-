@@ -10,13 +10,16 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.hardware.usb.*;
 import android.net.ConnectivityManager;
+import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.RouteInfo;
 import android.os.Build;
 import android.util.Base64;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
@@ -54,10 +57,13 @@ final class Printing {
     synchronized (lock("w" + host + port)) {
       Socket s = null;
       // These printers talk to one device at a time. Another phone may be printing right now, so it is tried a few times.
-      for (int i = 0; s == null; i++) {
-        Socket t = new Socket();
-        try { Network n = host.startsWith("127.") ? null : home(c); if (n != null) n.bindSocket(t); t.connect(new InetSocketAddress(host, port), 3000); s = t; }
-        catch (IOException e) { close(t); if (i >= 3) throw new Unsent("The printer at " + host + " does not answer. Is it switched on, and on the same Wi-Fi?"); nap(500); }
+      long until = System.nanoTime() + 14_000_000_000L;
+      while (s == null) {
+        for (Network n : ways(c, host)) {
+          Socket t = new Socket();
+          try { if (n != null) n.bindSocket(t); t.connect(new InetSocketAddress(host, port), 2500); s = t; break; } catch (IOException e) { close(t); }
+        }
+        if (s == null) { if (System.nanoTime() > until) throw new Unsent("The printer at " + host + " does not answer. Is it switched on, and on the same Wi-Fi?"); nap(400); }
       }
       try {
         s.setTcpNoDelay(true); OutputStream o = s.getOutputStream(); o.write(data); o.flush(); s.shutdownOutput();
@@ -66,11 +72,20 @@ final class Printing {
       } catch (IOException e) { throw new IOException("The printer stopped in the middle. Check the paper and the lid."); } finally { close(s); }
     }
   }
-  /** The Wi-Fi or cable network, also when it has no internet. Otherwise Android would look for the printer over mobile data. */
-  private static Network home(Context c) {
-    ConnectivityManager m = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE); if (m == null) return null;
-    for (Network n : m.getAllNetworks()) { NetworkCapabilities k = m.getNetworkCapabilities(n); if (k != null && (k.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || k.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) && !k.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return n; }
-    return null;
+  /** The ways to the printer, best first: the Wi-Fi or cable network that the address belongs to, also when it has no internet, then any other of
+   * these, then whatever Android would choose by itself. Asked again for each try, because a Wi-Fi may be just coming back. */
+  private static List<Network> ways(Context c, String host) {
+    List<Network> near = new ArrayList<>(), far = new ArrayList<>();
+    if (!host.startsWith("127.")) try {
+      ConnectivityManager m = (ConnectivityManager) c.getSystemService(Context.CONNECTIVITY_SERVICE); InetAddress to = InetAddress.getByName(host);
+      for (Network n : m.getAllNetworks()) {
+        NetworkCapabilities k = m.getNetworkCapabilities(n); LinkProperties l = m.getLinkProperties(n);
+        if (k == null || l == null || k.hasTransport(NetworkCapabilities.TRANSPORT_VPN) || !(k.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || k.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) continue;
+        boolean here = false; for (RouteInfo r : l.getRoutes()) if (!r.isDefaultRoute() && r.matches(to)) here = true;
+        (here ? near : far).add(n);
+      }
+    } catch (IOException | RuntimeException e) { /* then Android chooses */ }
+    near.addAll(far); near.add(null); return near;
   }
 
   private static UsbInterface face(UsbDevice d) { for (int i = 0; i < d.getInterfaceCount(); i++) if (d.getInterface(i).getInterfaceClass() == UsbConstants.USB_CLASS_PRINTER && out(d.getInterface(i)) != null) return d.getInterface(i); return null; }
