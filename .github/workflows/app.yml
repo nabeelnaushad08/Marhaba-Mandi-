@@ -9,7 +9,7 @@ permissions:
 jobs:
   device:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
