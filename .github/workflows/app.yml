@@ -35,7 +35,7 @@ jobs:
           arch: x86_64
           profile: pixel_c
           disable-animations: true
-          script: adb install test.apk && TEST_PORT=8787 node test/run.mjs device
+          script: adb install test.apk && TEST_PORT=8790 node test/run.mjs device
       - if: always()
         uses: actions/upload-artifact@v4
         with: { name: "device-${{ matrix.api }}", path: .wrangler/device }
